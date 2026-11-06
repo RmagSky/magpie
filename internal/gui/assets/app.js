@@ -869,6 +869,9 @@ function renderProfiles() {
   chips.replaceChildren();
   $(".profiles > .chip-input")?.remove(); // a name field open goes with the list it was for
   $(".profiles").classList.remove("naming", "detailed");
+  // zen: nothing saved yet, so the row is a label, an empty sentence and one
+  // button. Keep the button, drop the rest (zen.css).
+  $(".profiles").classList.toggle("empty", !state.profiles.length);
   $("#save").textContent = t("＋ Save current");
   // the panel's button names the profile in use, else how many there are
   // (superhtoooth on X: a count read as a name)
@@ -2804,34 +2807,12 @@ function paintInstalls() {
       parts.push(r);
     }
   }
-  // the agents plugins add, installed from Plugins as every plugin is: in
-  // sight with the commands folded (the owner: not folded away with them)
-  if (pluginAgents.length) parts.push(pluginAgentsRow());
+  // zen: the "More in Plugins" line that named ten agents to go install is
+  // gone. The Plugins tab is one click away in the sidebar, and the line put
+  // an advert under every list it sat at the foot of.
   box.replaceChildren(...parts);
 }
 
-function pluginAgentsRow() {
-  const r = el("button", "ag-install-row ag-install-plugins");
-  r.type = "button";
-  const who = el("div", "ag-install-who");
-  const ic = el("span", "puzzle");
-  ic.append(svg(PUZZLE, 15, 1.4));
-  const name = el("span", "ag-install-name");
-  name.append(el("b", "", t("More in Plugins")));
-  who.append(ic, name);
-  const names = el("span", "ag-install-pnames", pluginAgents.join(t(", ")));
-  r.append(who, names, el("span", "chev", svg(CHEV_R, 11, 1.6)));
-  r.title = t("Agents magpie has no setup of its own for: install a plugin for one in the Plugins tab, and it is listed here");
-  r.onclick = (e) => openPluginAgents(e);
-  return r;
-}
-
-// openPluginAgents: the Plugins tab, at its Agents
-async function openPluginAgents(e) {
-  if (mode !== "window") { api("window/main?view=plugins", {}).catch(() => {}); return; }
-  if (!await show("plugins")) return;
-  window.pluginAgentsTo?.(e);
-}
 
 // ---------- the agents' order, and the ones put away ----------
 // Kept in magpie's own settings (agentOrder, agentsHidden, agentsShown),
@@ -19048,30 +19029,40 @@ function drawLedRank(box, l, split, metric, picked, choose, compact) {
     fill.style.width = Math.max(1.5, (100 * v) / leader).toFixed(1) + "%";
     fill.style.background = color;
     bar.append(fill);
-    const more = [];
-    if (metric !== "calls") more.push(t(x.calls === 1 ? "{n} request" : "{n} requests", { n: fmtN(x.calls) }));
-    if (metric !== "tokens") more.push(t("{n} tokens", { n: fmtN(allTokens(x)) }));
-    if (metric !== "cost" && x.cost) more.push("≈" + fmtCost(x));
-    if (x.credited) more.push(ledCredits(x));
+    // zen: this line used to carry up to eight figures separated by dots, on
+    // every row. It carries two — how many requests, and the share they are —
+    // and the rest is in the row's title, for when it is wanted.
+    const aside = [t(x.calls === 1 ? "{n} request" : "{n} requests", { n: fmtN(x.calls) })];
+    const held = [];
+    if (metric !== "tokens") held.push(t("{n} tokens", { n: fmtN(allTokens(x)) }));
+    if (metric !== "cost" && x.cost) held.push("≈" + fmtCost(x));
+    if (x.credited) held.push(ledCredits(x).textContent);
     // how fast its replies came, beside what they cost (#860)
-    if (metric !== "speed" && gs) more.push(Object.assign(el("span", "rk-speed", gs.text), { title: gs.title }));
-    if (ledTTFT(x)) more.push(t("TTFT {ms}", { ms: ledTook(ledTTFT(x)) }));
+    if (gs) held.push(gs.text);
+    if (ledTTFT(x)) held.push(t("TTFT {ms}", { ms: ledTook(ledTTFT(x)) }));
     const hit = cacheHitOf(x);
-    if (hit !== null && !compact) more.push(t("hit rate {p}", { p: Math.round(100 * hit) + "%" }));
+    if (hit !== null && !compact) held.push(t("hit rate {p}", { p: Math.round(100 * hit) + "%" }));
     // a speed is no one's share of all
-    if (metric !== "speed") more.push(Math.round((100 * v) / sum) + "%");
+    if (metric !== "speed") aside.push(Math.round((100 * v) / sum) + "%");
     const l2 = el("div", "rk-b");
-    more.forEach((m, i) => l2.append(...(i ? [" · ", m] : [m])));
+    l2.append(...aside.map((m, i) => (i ? " · " + m : m)));
     if (x.errors) l2.append(" · ", Object.assign(el("span", "rk-bad"), { textContent: t("{n} failed", { n: x.errors }) }));
     // of those, the replies magpie ended stuck in a loop (#1858)
     if (x.loops) l2.append(" · ", Object.assign(el("span", "rk-bad rk-loop"), { textContent: t("{n} looped", { n: ledNum(x.loops) }), title: t("Replies magpie ended because the model kept repeating itself") }));
+    if (held.length) b.title = held.join(" · ");
     b.append(l1, bar, l2);
     if (!plain) b.onclick = () => choose(x);
     b.onpointerenter = () => box.chart?.emphasize?.(x.id);
     b.onpointerleave = () => box.chart?.emphasize?.(null);
     return b;
   };
-  for (const x of top) box.append(one(x, x.color));
+  // zen: the leader at full strength, everything under it quieter — a
+  // ranking where every bar is equally loud has no head to it.
+  top.forEach((x, i) => {
+    const r = one(x, x.color);
+    if (i) r.classList.add("rk-rest");
+    box.append(r);
+  });
   if (rest.length) {
     const tot = rest.reduce((acc, x) => {
       for (const k of ["calls", "errors", "loops", "input", "output", "cache_read", "cache_write", "cache_unknown", "cache_unknown_calls", "cost", "credits", "credited", "timed", "ttft_ms", "decode_ms", "decode_out", "decode_n", "floor_out", "floor_ms", "floor_n"]) acc[k] = (acc[k] || 0) + (x[k] || 0);

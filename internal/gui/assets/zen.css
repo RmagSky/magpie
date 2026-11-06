@@ -88,3 +88,19 @@ html {
 .subscription-card, .led-trend, .led-wrap, .stats {
   box-shadow: none;
 }
+
+/* --- 6. 排名：首名满色，其余降一档 ----------------------------- */
+.led-rank .rk-rest .rk-sw,
+.led-rank .rk-rest .rk-bar i { opacity: .34; }
+.led-rank .rk-rest .rk-nm     { font-weight: 400; }
+.led-rank .rk-rest .rk-val    { opacity: .72; }
+
+/* --- 7. 方案行：还没有方案时只留按钮 --------------------------- */
+.profiles.empty {
+  min-height: 0;
+  padding: 4px 4px 0;
+  justify-content: flex-end;
+}
+.profiles.empty > .label,
+.profiles.empty > .chips { display: none; }
+.profiles.empty #save { margin-left: 0; font-size: 12px; color: var(--muted); }
