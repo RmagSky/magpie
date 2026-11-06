@@ -2720,13 +2720,8 @@ function goneSaid(a) {
 let installsOpen = null; // null: as the list has it (open with no agents)
 const VIA = { script: "Installer", powershell: "PowerShell", brew: "Homebrew", npm: "npm" };
 
-let pluginAgents = []; // the names of the agents a suggested plugin adds, not installed
-
 async function loadInstalls() {
   if (mode === "panel") return;
-  // the plugins' agents come from the market, which may be fetched: the
-  // commands aren't held for them
-  api("plugins/agents").then((r) => { pluginAgents = Array.isArray(r) ? r : []; paintInstalls(); }, () => {});
   let r;
   try { r = await api("agents/install"); } catch { return; } // it just isn't shown
   installInfo = Array.isArray(r) ? r : [];
@@ -2763,7 +2758,7 @@ function paintInstalls() {
   // one listed above by its settings alone, its CLI gone (#843), is
   // offered again too
   const items = installInfo.filter((x) => x.missing || !here.has(x.id));
-  if (!items.length && !pluginAgents.length) { box?.remove(); return; }
+  if (!items.length) { box?.remove(); return; }
   if (!box) {
     box = el("section", "ag-install");
     box.id = "agentsInstall";
