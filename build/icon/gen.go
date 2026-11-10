@@ -312,12 +312,13 @@ func tile(n int, inset, radius float64, dark bool) image.Image {
 	}
 	bird := coverage(parse(shape), n, ss, k, o, o)
 	bg1, bg2 := 0xff, 0xec // top, bottom
-	ink := 0x16
+	// the bird in the product's primary (#5b4ce0), the colour the header's
+	// logo and the app's controls carry; the Dock's dark appearance needs a
+	// lighter one to hold on a dark tile
+	ink := [3]float64{0x5b, 0x4c, 0xe0}
 	if dark {
-		// the Dock's dark appearance (macOS 26): the bird in white on a
-		// dark tile, as macOS would otherwise darken the tile under a black
-		// bird and lose it (#117)
-		bg1, bg2, ink = 0x3a, 0x22, 0xf4
+		bg1, bg2 = 0x3a, 0x22
+		ink = [3]float64{0x92, 0x89, 0xf0}
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, n, n))
 	for y := 0; y < n; y++ {
@@ -338,8 +339,12 @@ func tile(n int, inset, radius float64, dark bool) image.Image {
 			t := float64(y) / S
 			bg := float64(bg1)*(1-t) + float64(bg2)*t
 			a := bird[y*n+x]
-			g := uint8(bg*(1-a) + float64(ink)*a + 0.5)
-			img.SetNRGBA(x, y, color.NRGBA{g, g, g, uint8(tile / float64(ss*ss) * 255)})
+			img.SetNRGBA(x, y, color.NRGBA{
+				uint8(bg*(1-a) + ink[0]*a + 0.5),
+				uint8(bg*(1-a) + ink[1]*a + 0.5),
+				uint8(bg*(1-a) + ink[2]*a + 0.5),
+				uint8(tile / float64(ss*ss) * 255),
+			})
 		}
 	}
 	return img

@@ -1157,6 +1157,14 @@ function connectable(a) {
 
 // kindOf: the agent an id names, a WSL twin's too (cybercaius)
 const kindOf = (a) => a.id.split("@wsl:")[0];
+// Agents that reread their model list as the file changes, so a change here
+// needs no reopen: WorkBuddy's model provider reads ~/.workbuddy/models.json
+// on every ask and watches it for changes (5.9.3, seen in its main.log: a
+// write reaches it within seconds). Windows lists no processes for
+// StaleCopies, so the "reopen to take effect" line there only sends the user
+// through a restart it doesn't need.
+const REREADS_ON_CHANGE = new Set(["workbuddy", "workbuddy-ai"]);
+const rereadsOnChange = (a) => REREADS_ON_CHANGE.has(kindOf(a));
 // arranged: the agents' order and who is hidden, as the server answered
 const arranged = (s) => { state.settings = { ...state.settings, agentOrder: s.agentOrder || [], agentsHidden: s.agentsHidden || [], agentsShown: s.agentsShown || [] }; };
 // noneLeft: every model taken out of a's list, said as its list opens
@@ -1286,7 +1294,9 @@ function fillMenuButton(b, a) {
   b.append(el("span", "v" + (c.shown ? "" : " empty"), menuSaid(c)));
   b.append(el("span", "chev", svg(CHEV, 11, 1.7)));
   const pick = t("Pick which models {agent} lists", { agent: a.name });
-  b.title = pick + "\n" + t("{agent} reads its model list as it starts: quit and reopen it after a change", { agent: a.name });
+  b.title = pick + "\n" + (rereadsOnChange(a)
+    ? t("A change here reaches {agent}'s model menu on its own", { agent: a.name })
+    : t("{agent} reads its model list as it starts: quit and reopen it after a change", { agent: a.name }));
   b.setAttribute("aria-label", pick + ": " + menuSaid(c));
 }
 
@@ -1359,8 +1369,15 @@ const STALE_SHORT = {
   embedded: "Connected · reopen {app}",
   cli: "Connected · restart {agent} in the terminal",
 };
+// Agents that reread their model list as the file changes, so a change here
+// needs no reopen: WorkBuddy's model provider reads ~/.workbuddy/models.json
+// on every ask and watches it for changes (5.9.3, seen in its main.log: a
+// write reaches it within seconds). Windows lists no processes for
+// StaleCopies, so the "reopen to take effect" line there only sends the user
+// through a restart it doesn't need. The set itself sits beside kindOf.
 function staleSaid(a) {
   const copies = a.staleCopies || [];
+  if (!copies.length && rereadsOnChange(a)) return { text: t("Connected") };
   if (!copies.length || copies.some((c) => !STALE_HOW[c.kind])) return { text: t("Connected · takes effect once {agent} is reopened", { agent: a.name }) };
   // each copy whole, with its start, for the hover where the words are cut
   const title = copies.map((c) => t(STALE_HOW[c.kind][0], { agent: a.name, when: ago(c.since), app: c.app || "" }).replace("{cmd}", STALE_HOW[c.kind][1] || "")).join("\n");
@@ -2191,7 +2208,9 @@ function connectPanel(a, { fields, fieldBtn }) {
     }
     kv(t("In {agent}", { agent: a.name }), ...parts);
   } else if (menuFromList(a)) {
-    const p = [line(t("{agent}'s model menu lists the models picked here; switch among them there. It reads the list as it starts: quit and reopen it after a change.", { agent: a.name }))];
+    const p = [line(rereadsOnChange(a)
+      ? t("{agent}'s model menu lists the models picked here; switch among them there. A change here reaches the menu on its own.", { agent: a.name })
+      : t("{agent}'s model menu lists the models picked here; switch among them there. It reads the list as it starts: quit and reopen it after a change.", { agent: a.name }))];
     // its 3p window has no Chinese (GZXYMH on X)
     if (a.id === "claude-desktop" && /^zh/.test(locale)) p.push(el("div", "ag-vl ag-warn ag-desktop-lang")), p[1].append(el("span", "ag-dot"), el("span", "", t("On magpie, Desktop shows Anthropic's gateway window, which has no Chinese; disconnect it for Chinese.")));
     kv(t("In {agent}", { agent: a.name }), ...p);

@@ -71,6 +71,28 @@ type ctxTag struct {
 	Value float64 `json:"value,omitempty"` // the number it is told by
 }
 
+// ctxModel is a model an agent's requests went to, or the routing group they
+// asked by: a group is named by what the caller chose and keeps the id it was
+// asked with (group/auto-falsh, say) for its tooltip
+type ctxModel struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Group bool   `json:"group,omitempty"`
+}
+
+// ctxModelOf is a route's model as the card names it: a group by its name, a
+// model by its own ("live/claude/claude-sonnet-4-5" cut to its last part)
+func ctxModelOf(r *ctxRec) ctxModel {
+	m := ctxModel{ID: r.Model, Name: r.Model}
+	if i := strings.LastIndex(m.Name, "/"); i >= 0 {
+		m.Name = m.Name[i+1:]
+	}
+	if r.GroupName != "" {
+		m.Name, m.Group = r.GroupName, true
+	}
+	return m
+}
+
 type ctxAgent struct {
 	Agent      string             `json:"agent"`
 	Requests   int                `json:"requests"` // with a prompt read
@@ -81,8 +103,9 @@ type ctxAgent struct {
 	P90        int                `json:"p90"`
 	Baseline   int                `json:"baseline"` // its system prompt, tools and memory: what every request starts with
 	Window     int                `json:"window"`
-	Cache      float64            `json:"cache"`  // of its prompts, read from the cache
-	Growth     int                `json:"growth"` // a request's prompt more than the one before it, the median
+	Cache      float64            `json:"cache"`      // of its prompts, read from the cache
+	CacheKnown bool               `json:"cacheKnown"` // the vendor said; 0% and "not said" aren't the same
+	Growth     int                `json:"growth"`     // a request's prompt more than the one before it, the median
 	PeakFill   float64            `json:"peakFill"`
 	Compacts   int                `json:"compacts"`
 	Shares     map[string]float64 `json:"shares"` // each part's share of its prompts
@@ -90,7 +113,7 @@ type ctxAgent struct {
 	Score      int                `json:"score"`
 	Scores     []ctxScore         `json:"scores"`
 	Tags       []ctxTag           `json:"tags"`
-	Models     []string           `json:"models"`
+	Models     []ctxModel         `json:"models"`
 	LatestID   int64              `json:"latestId"`
 	LatestTime time.Time          `json:"latestTime"`
 	// Clients are the libraries scriptsAgent's card is of, the most used
@@ -174,6 +197,7 @@ type ctxRec struct {
 	ID                         int64
 	Time                       time.Time
 	Agent, Model, Kind, Sub    string
+	GroupName                  string // the routing group's name, when one was asked
 	Session, Parent, Conv      string
 	Done, Failed               bool
 	Asked                      bool // it has a prompt of some tokens
@@ -188,6 +212,9 @@ func recOf(r gateway.Route, whole bool) ctxRec {
 	c := ctxRec{ID: r.ID, Time: r.Time, Agent: r.Agent, Model: r.Model, Kind: r.Kind, Sub: r.Sub,
 		Session: r.Session, Parent: r.ParentSession, Conv: r.Conv, Done: r.Done,
 		Failed: r.Status >= 400 || r.Error != "", Cache: cacheOf(r), CacheKnown: cacheKnown(r)}
+	if r.Group != nil {
+		c.GroupName = r.Group.Name
+	}
 	if p := r.Prompt; p != nil {
 		c.Asked = p.Tokens > 0
 		c.Tokens, c.Window, c.Counted = p.Tokens, p.Window, p.Counted
@@ -365,6 +392,7 @@ func contextOfRecs(routes []ctxRec, days int) ctxJSON {
 		cached, counted         int
 		parts                   map[string]int
 		models                  map[string]int
+		modelRefs               map[string]ctxModel
 		sessions                map[string]bool
 		fills                   []float64
 	}
@@ -398,7 +426,7 @@ func contextOfRecs(routes []ctxRec, days int) ctxJSON {
 		}
 		acc := agents[r.Agent]
 		if acc == nil {
-			acc = &agentAcc{a: ctxAgent{Agent: r.Agent}, parts: map[string]int{}, models: map[string]int{}, sessions: map[string]bool{}}
+			acc = &agentAcc{a: ctxAgent{Agent: r.Agent}, parts: map[string]int{}, models: map[string]int{}, modelRefs: map[string]ctxModel{}, sessions: map[string]bool{}}
 			agents[r.Agent] = acc
 		}
 		acc.a.Calls++
@@ -427,6 +455,7 @@ func contextOfRecs(routes []ctxRec, days int) ctxJSON {
 			acc.cached += min(r.Cache, r.Tokens)
 		}
 		acc.models[r.Model]++
+		acc.modelRefs[r.Model] = ctxModelOf(r)
 		if r.Time.After(acc.a.LatestTime) {
 			acc.a.LatestTime, acc.a.LatestID = r.Time, r.ID
 		}
@@ -535,6 +564,7 @@ func contextOfRecs(routes []ctxRec, days int) ctxJSON {
 		a.Baseline, a.Growth, a.MCP = median(acc.bases), median(acc.growths), median(acc.mcps)
 		if acc.counted > 0 {
 			a.Cache = float64(acc.cached) / float64(acc.counted)
+			a.CacheKnown = true
 		}
 		for _, f := range acc.fills {
 			a.PeakFill = math.Max(a.PeakFill, f)
@@ -548,9 +578,14 @@ func contextOfRecs(routes []ctxRec, days int) ctxJSON {
 			a.Shares[k] = float64(n) / float64(max(1, total))
 		}
 		for m := range acc.models {
-			a.Models = append(a.Models, m)
+			a.Models = append(a.Models, acc.modelRefs[m])
 		}
-		slices.SortFunc(a.Models, func(x, y string) int { return acc.models[y] - acc.models[x] })
+		slices.SortFunc(a.Models, func(x, y ctxModel) int {
+			if d := acc.models[y.ID] - acc.models[x.ID]; d != 0 {
+				return d
+			}
+			return strings.Compare(x.ID, y.ID)
+		})
 		if len(a.Models) > 3 {
 			a.Models = a.Models[:3]
 		}

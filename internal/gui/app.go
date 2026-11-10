@@ -517,6 +517,14 @@ func Run(version string, showMain bool, link string) error {
 		}
 		updates.restartAsked(now)
 	})
+	// restart as it is: this magpie again, with no version waiting for it.
+	// The window comes back if it was up, the tray alone if not, as a
+	// restart to update does
+	restartApp := menu.Add(labels.restartApp).OnClick(func(*application.Context) {
+		if restartAsIs(h.MainShown(), "") {
+			leave(h.app.Quit)
+		}
+	})
 	quit := menu.Add(labels.quit).OnClick(func(*application.Context) { go h.AskQuit() })
 	var ready string // the version waiting for a restart; on the main thread
 	relabel := func() {
@@ -527,6 +535,7 @@ func Run(version string, showMain bool, link string) error {
 		open.SetLabel(l.open)
 		ver.SetLabel(l.version)
 		restart.SetLabel(l.restart)
+		restartApp.SetLabel(l.restartApp)
 		quit.SetLabel(l.quit)
 		menu.Update()
 		if appQuit != nil {

@@ -15,6 +15,7 @@ var trayZh = map[string]string{
 	"Version %s":                           "版本 %s",
 	"Restart to Update":                    "重启以更新",
 	"Restart to Update to %s":              "重启以更新到 %s",
+	"Restart magpie":                       "重启 magpie",
 	"Quit magpie":                          "退出 magpie",
 	"Restart Now to Update":                "立即重启以更新",
 	"Restart Now to Update (%d in flight)": "立即重启以更新（%d 个进行中）",
@@ -47,6 +48,7 @@ var trayZhTW = map[string]string{
 	"Version %s":                           "版本 %s",
 	"Restart to Update":                    "重新啟動以更新",
 	"Restart to Update to %s":              "重新啟動以更新到 %s",
+	"Restart magpie":                       "重新啟動 magpie",
 	"Quit magpie":                          "結束 magpie",
 	"Restart Now to Update":                "立即重新啟動以更新",
 	"Restart Now to Update (%d in flight)": "立即重新啟動以更新（%d 個進行中）",
@@ -79,6 +81,7 @@ var trayJa = map[string]string{
 	"Version %s":                           "バージョン %s",
 	"Restart to Update":                    "再起動してアップデート",
 	"Restart to Update to %s":              "再起動して %s にアップデート",
+	"Restart magpie":                       "magpie を再起動",
 	"Quit magpie":                          "magpie を終了",
 	"Restart Now to Update":                "今すぐ再起動してアップデート",
 	"Restart Now to Update (%d in flight)": "今すぐ再起動してアップデート（%d 件処理中）",
@@ -111,6 +114,7 @@ var trayDe = map[string]string{
 	"Version %s":                           "Version %s",
 	"Restart to Update":                    "Zum Aktualisieren neu starten",
 	"Restart to Update to %s":              "Zum Aktualisieren auf %s neu starten",
+	"Restart magpie":                       "magpie neu starten",
 	"Quit magpie":                          "magpie beenden",
 	"Restart Now to Update":                "Jetzt neu starten und aktualisieren",
 	"Restart Now to Update (%d in flight)": "Jetzt neu starten und aktualisieren (%d laufend)",
@@ -202,17 +206,19 @@ func trayText(lang, key string, args ...any) string {
 	return fmt.Sprintf(key, args...)
 }
 
-// trayLabels are the tray menu's lines: open, version, restart and quit.
-type trayLabels struct{ open, version, restart, quit string }
+// trayLabels are the tray menu's lines: open, version, restart, restart as
+// it is, and quit.
+type trayLabels struct{ open, version, restart, restartApp, quit string }
 
 // trayMenuLabels are the lines in the language; update is the version
 // waiting for a restart, if there is one.
 func trayMenuLabels(lang, version, update string) trayLabels {
 	l := trayLabels{
-		open:    trayText(lang, "Open magpie"),
-		version: trayText(lang, "Version %s", version),
-		restart: trayText(lang, "Restart to Update"),
-		quit:    trayText(lang, "Quit magpie"),
+		open:       trayText(lang, "Open magpie"),
+		version:    trayText(lang, "Version %s", version),
+		restart:    trayText(lang, "Restart to Update"),
+		restartApp: trayText(lang, "Restart magpie"),
+		quit:       trayText(lang, "Quit magpie"),
 	}
 	if update != "" {
 		l.restart = trayText(lang, "Restart to Update to %s", update)

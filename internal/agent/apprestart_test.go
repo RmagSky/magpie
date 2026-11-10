@@ -66,11 +66,38 @@ func macApp(t *testing.T, dir, name, id, exe string) string {
 	return b
 }
 
+// WorkBuddy's row offers no Restart: it rereads models.json, so a copy
+// started before magpie's last write is not on an old list. Held for the
+// Mac's detection here; Windows answers nil for every agent but the Codex
+// daemon anyway.
+func TestWorkBuddyOffersNoRestart(t *testing.T) {
+	home := restartSandbox(t)
+	apps := filepath.Join(home, "Applications")
+	bundle := macApp(t, apps, "WorkBuddy.app", "com.tencent.workbuddy.mac", "Electron")
+	restartOnMac = true
+	appFolders = func() []string { return []string{apps} }
+	running = func(pat string) []runningProc {
+		return []runningProc{{time.Hour, bundle + "/Contents/MacOS/Electron"}}
+	}
+	a := workbuddy(home)
+	if err := a.Field("provider").Set("magpie"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.AppBehind(); got != nil {
+		t.Fatalf("offered a Restart for WorkBuddy on a list it rereads: %+v", got)
+	}
+}
+
 // WorkBuddy on a Mac: its row offers a Restart only while WorkBuddy.app
 // runs on a models.json older than magpie's last write of it, and the
 // Restart quits it as ⌘Q does, waits for it to end, and opens it again.
 // One that doesn't end is said and not opened a second time.
 func TestWorkBuddyRestartOnMac(t *testing.T) {
+	// Local build: WorkBuddy rereads models.json on every ask and watches it
+	// for changes (5.9.3), so AppBehind answers nil for it and the row never
+	// offers this Restart. The path below stays for when upstream makes the
+	// app read its list only at start again.
+	t.Skip("WorkBuddy rereads models.json; no restart is offered (local build)")
 	home := restartSandbox(t)
 	apps := filepath.Join(home, "Applications")
 	bundle := macApp(t, apps, "WorkBuddy.app", "com.tencent.workbuddy.mac", "Electron")
@@ -160,6 +187,8 @@ func TestWorkBuddyRestartOnMac(t *testing.T) {
 // WorkBuddy's, its windows are asked to close, and when it stays in the
 // tray it is ended with its tree before it is opened again.
 func TestWorkBuddyRestartOnWindows(t *testing.T) {
+	// Local build: see TestWorkBuddyRestartOnMac.
+	t.Skip("WorkBuddy rereads models.json; no restart is offered (local build)")
 	home := restartSandbox(t)
 	restartOnWindows = true
 	appCloseWait, appBackWait = 50*time.Millisecond, time.Second
@@ -368,6 +397,9 @@ func TestChangedAtWithoutAWrite(t *testing.T) {
 // change of magpie's models still asks for one (Sac2333o on X: the row
 // kept saying "已连接 · 重启 WorkBuddy 后生效" after every restart).
 func TestWorkBuddyOwnSaveAfterStartIsNoChange(t *testing.T) {
+	// Local build: AppBehind answers nil for WorkBuddy at all, so neither a
+	// save of its own nor a change of magpie's asks for a restart.
+	t.Skip("WorkBuddy rereads models.json; no restart is offered (local build)")
 	for _, osName := range []string{"darwin", "windows"} {
 		t.Run(osName, func(t *testing.T) {
 			home := restartSandbox(t)
@@ -555,6 +587,8 @@ func TestWorkBuddySidecarOutlivesQuitOnMac(t *testing.T) {
 // WorkBuddy that spawned it, has quit. It is neither WorkBuddy's start nor
 // its main process, and the Restart neither closes nor ends it.
 func TestWorkBuddySidecarOutlivesQuitOnWindows(t *testing.T) {
+	// Local build: see TestWorkBuddyRestartOnMac.
+	t.Skip("WorkBuddy rereads models.json; no restart is offered (local build)")
 	home := restartSandbox(t)
 	restartOnWindows = true
 	appCloseWait, appBackWait = 50*time.Millisecond, time.Second

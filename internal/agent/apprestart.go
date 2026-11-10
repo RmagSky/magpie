@@ -306,7 +306,7 @@ func (a *Agent) AppBehind() *AppRun {
 // appReads are the files the agent's desktop app reads magpie's part from
 // at start, and that part. Claude Desktop: deploymentMode, the profile
 // applied and magpie's profile (or the user's for magpie's gateway), with the models the gateway lists it.
-// WorkBuddy: magpie's models in its models.json (workbuddyPart).
+// WorkBuddy is left out: it rereads models.json instead, below.
 func (a *Agent) appReads() (files []string, reads func() string) {
 	switch a.ID {
 	case "claude-desktop":
@@ -350,7 +350,14 @@ func (a *Agent) appReads() (files []string, reads func() string) {
 			return b.String()
 		}
 	case "workbuddy", "workbuddy-ai":
-		return []string{a.Path}, func() string { return workbuddyPart(a.Path) }
+		// WorkBuddy 5.9.3 needs no reopen: its model provider reads
+		// models.json on every ask and watches it for changes (main.log
+		// shows "Loaded custom models config from user" within seconds of a
+		// write, with the app left running). Comparing its start against the
+		// file's write time therefore only ever offers a Restart it doesn't
+		// need, and magpie rewrites the file often. Nothing to compare is
+		// what the row needs, so no files are listed.
+		return nil, nil
 	}
 	return nil, nil
 }

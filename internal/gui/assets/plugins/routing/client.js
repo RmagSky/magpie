@@ -44,6 +44,22 @@ function routingPage(part) {
   const box = $("#rt");
   if (!box) return;
   const NS = "http://www.w3.org/2000/svg";
+  // the mark of the way it routes, drawn where an agent's coloured dot is:
+  // a spark, of that dot's weight, in place of the words that named it. Its
+  // arms are drawn full rather than tapering to a hair: at nine pixels a
+  // thin four-point star left a third of the ink a seven-pixel dot carries,
+  // and read as a speck beside it (measured, 9.1 against 38.5)
+  const SPARK = "M8 .8C9 5.4 10.6 7 15.2 8 10.6 9 9 10.6 8 15.2 7 10.6 5.4 9 .8 8 5.4 7 7 5.4 8 .8Z";
+  function spark() {
+    const s = document.createElementNS(NS, "svg");
+    s.setAttribute("viewBox", "0 0 16 16");
+    s.setAttribute("aria-hidden", "true");
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", SPARK);
+    p.setAttribute("fill", "currentColor");
+    s.append(p);
+    return s;
+  }
   const still = calm;
   const shown = () => !$("#view-routing").hidden && !document.hidden;
   // steady redraws a part of the page where the reader is: WebKit has no
@@ -74,8 +90,14 @@ function routingPage(part) {
   logo.setAttribute("viewBox", "0 0 44 44");
   logo.setAttribute("class", "rt-bird");
   logo.innerHTML = '<use href="#bird"/>';
-  const hubSub = el("small"), chip = el("i");
-  hub.append(logo, el("b", "", "magpie"), hubSub, chip);
+  const hubSub = el("small"), chip = el("i"), chipSay = el("span", "sr-only"), hubName = el("b", "", "magpie");
+  // the spark and the name on one line, the spark first where an agent's dot
+  // is: the way it routes is drawn, not written, so the hub reads as one more
+  // node beside the agents rather than as a card with a button on it
+  chip.append(spark(), chipSay);
+  const hubLine = el("div", "rt-hub-line");
+  hubLine.append(chip, hubName);
+  hub.append(logo, hubLine, hubSub);
   const list = el("ol", "rt-accts");
   // the magpies fly over the nodes, the wires run under them
   const sky = document.createElementNS(NS, "svg");
@@ -346,7 +368,7 @@ function routingPage(part) {
   let metaW = -1;
   new ResizeObserver(() => { const w = colA.clientWidth; if (w && w !== metaW) { metaW = w; metaFit(); } }).observe(colA);
 
-  const path = () => { const p = document.createElementNS(NS, "path"); wires.appendChild(p); return p; };
+  const path = (cls) => { const p = document.createElementNS(NS, "path"); if (cls) p.setAttribute("class", cls); wires.appendChild(p); return p; };
   const setText = (e, s) => { if (e.textContent !== s) e.textContent = s; };
   // setAttr: an attribute written only when it changes, as setText: the
   // list's head is told again on every trace answer (#3731)
@@ -2282,7 +2304,9 @@ function routingPage(part) {
     if (a) return a;
     const node = el("div", "rt-node rt-src"), ic = el("span", "rt-ic"), name = el("b"), sub = el("small");
     node.append(ic, name, sub);
-    a = { node, ic, name, sub, wire: path() };
+    // rt-in: the way in from an agent, told apart from the ways out to the
+    // keys so it can be coloured and kept moving while the rest stand still
+    a = { node, ic, name, sub, wire: path("rt-in") };
     node.style.setProperty("--agent", hueOf(id));
     a.wire.style.setProperty("--agent", hueOf(id));
     agents.set(id, a);
@@ -2651,7 +2675,7 @@ function routingPage(part) {
     // the head is told again every second: a chip whose text node is
     // swapped while it is pressed gets no click in WebKit (#2151), so
     // only what changed is written
-    setText(chip, t(m[0]));
+    setText(chipSay, t(m[0]));
     chip.hidden = lone || (none && !g);
     goTo(chip, g ? "group:" + g.id : pool ? "pool:" + f.provider : "", g ? g.name : f?.name || r.provider);
     hubText();

@@ -830,6 +830,35 @@ func restartInto(web, window bool, view string, bySelf bool) bool {
 		return false
 	}
 	updatedInApp(version) // its first start leaves the notes to Settings (#525)
+	return relaunch(web, window, view, bySelf, bundle, exe)
+}
+
+// restartAsIs starts this magpie again as it is, with nothing downloaded or
+// installed: the tray's Restart magpie, for when the binary or a file beside
+// it changed and quitting and opening it again was the only way to pick it
+// up. A staged update still goes in, as it does on any restart; a binary
+// this one can't replace (a package manager's, one out of reach) is started
+// from where it was started.
+func restartAsIs(window bool, view string) bool {
+	if pending.Load() != nil {
+		return false // a handover under way restarts already
+	}
+	bundle, exe := updates.bundle, updates.exe
+	if bundle == "" && exe == "" {
+		exe = startExe
+	}
+	if bundle == "" && exe == "" {
+		log.Println("restart: this magpie's own path is unknown")
+		return false
+	}
+	updates.install(false) // whatever waited for a restart goes in; none, nothing happens
+	return relaunch(false, window, view, false, bundle, exe)
+}
+
+// relaunch is the last of a restart: the mark that says whether the new one
+// comes back quietly, the gateway handed over where it can be, and, where it
+// can't, the new magpie started to open once this one is gone.
+func relaunch(web, window bool, view string, bySelf bool, bundle, exe string) bool {
 	if bySelf && !web {
 		markQuietRestart() // it comes back without taking focus
 	} else {

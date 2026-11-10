@@ -1027,11 +1027,14 @@
     return box;
   }
 
+  // shareBar draws a prompt's parts as one bar. A prompt of a single part
+  // — a script's, all conversation — would be the bar's whole width: drawn,
+  // it says no more than the key beside it, so it is left to the key (nil)
   function shareBar(shares) {
+    const segs = PARTS.map((k) => [k, shares?.[k] || 0]).filter(([, v]) => v > 0.002);
+    if (segs.length < 2) return null;
     const bar = el("div", "ctx-share");
-    for (const k of PARTS) {
-      const v = shares?.[k] || 0;
-      if (v <= 0.002) continue;
+    for (const [k, v] of segs) {
       const i = el("i", "k-" + k);
       i.style.flexGrow = v;
       i.title = partName(k) + " · " + pct(v);
@@ -1078,21 +1081,32 @@
     }
 
     const facts = el("div", "ctx-facts");
-    const fact = (label, value, note) => {
+    // a value carries its unit: 32 tokens against a 1.05M window says more
+    // than two bare numbers (the unit is set small, after the number)
+    const fact = (label, value, note, unit) => {
       const f = el("div", "ctx-fact");
-      f.append(el("span", "ctx-k", t(label)), el("b", "", value));
+      const b = el("b", "", value);
+      if (unit) b.append(el("small", "", unit));
+      f.append(el("span", "ctx-k", t(label)), b);
       if (note) f.dataset.tt = t(note);
       facts.append(f);
     };
-    fact("Typical prompt", fmtK(a.median), "The median request's prompt");
-    fact("Largest", fmtK(a.p90), "90% of its requests' prompts are this size or smaller");
-    fact("Starts with", fmtK(a.baseline), "System prompt, tools and memory: what every request carries before the conversation");
-    fact("Grows by", a.growth ? "+" + fmtK(a.growth) : "—", "How much a request's prompt adds to the one before it, the median");
-    fact("Cache hit", a.scores?.find((s) => s.key === "cache") && a.cache ? pct(a.cache) : "—", "Of its prompts, what the vendor read from its cache");
-    fact("Window size", a.window ? fmtK(a.window) : "—", "The largest context window of the models it used");
+    const tok = t("tokens");
+    // a dash is for what isn't known: a prompt of 0 tokens, no growth and a
+    // cache read of 0% are numbers, and are told as such (a script's card
+    // read "—" against a cache of 0/35)
+    const grown = a.requests > 1;
+    fact("Typical prompt", fmtK(a.median), "The median request's prompt", tok);
+    fact("Largest", fmtK(a.p90), "90% of its requests' prompts are this size or smaller", tok);
+    fact("Starts with", fmtK(a.baseline), "System prompt, tools and memory: what every request carries before the conversation", tok);
+    fact("Grows by", grown ? (a.growth > 0 ? "+" + fmtK(a.growth) : "0") : "—", "How much a request's prompt adds to the one before it, the median", grown ? tok : "");
+    fact("Cache hit", a.cacheKnown ? pct(a.cache) : "—", "Of its prompts, what the vendor read from its cache");
+    fact("Window size", a.window ? fmtK(a.window) : "—", "The largest context window of the models it used", a.window ? tok : "");
 
     const mix = el("div", "ctx-mix");
-    mix.append(el("span", "ctx-k", t("What its prompts hold")), shareBar(a.shares));
+    mix.append(el("span", "ctx-k", t("What its prompts hold")));
+    const bar = shareBar(a.shares);
+    if (bar) mix.append(bar);
     const keys = el("div", "ctx-mix-keys");
     for (const k of PARTS) {
       const v = a.shares?.[k] || 0;
@@ -1105,11 +1119,15 @@
 
     const foot = el("div", "ctx-agent-foot");
     const models = el("span", "ctx-models");
-    // by the model's own name: "live/claude/claude-sonnet-4-5" cut short
-    // read the same for each of its models; the whole id in its tooltip
+    // by the model's own name: "live/claude/claude-sonnet-4-5" cut short,
+    // the whole id in its tooltip. A routing group goes by the name it was
+    // asked by — the id is what the caller typed, not what answered — and
+    // is drawn apart from the models, so the two aren't read as one list
     for (const m of a.models || []) {
-      const c = el("code", "", m.split("/").pop());
-      c.title = m;
+      const id = typeof m === "string" ? m : m.id;
+      const name = typeof m === "string" ? "" : m.name;
+      const c = el("code", m.group ? "group" : "", name || id.split("/").pop());
+      c.title = id;
       models.append(c);
     }
     foot.append(models, el("span", "grow"));

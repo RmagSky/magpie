@@ -13,16 +13,33 @@
 .rt-stage { position: relative; display: grid; grid-template-columns: fit-content(max(124px, 15%)) fit-content(max(124px, 15%)) minmax(0, 1fr); column-gap: 56px; align-items: center; padding: 22px 2px; }
 .rt-stage > :is(.rt-srcs, .rt-hub) { min-width: 124px; }
 .rt-wires { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-.rt-wires path { fill: none; stroke: var(--line); stroke-width: 1.5; transition: opacity .3s; }
-.rt-wires path.live { stroke: var(--agent, var(--muted)); stroke-dasharray: 3 5; animation: rtflow .7s linear infinite; }
-/* lit: the way the request shown went, over; only a request in flight flows (#2386) */
-.rt-wires path.lit { stroke: var(--agent, var(--muted)); }
-.rt-wires path.rest { stroke-dasharray: 2 6; opacity: .45; }
+/* the wires hold still; only the way the request shown took moves, and the
+   one in flight moves fastest, so what is being used this moment is the one
+   thing on the stage that reads as live. A wire that is not in use is a
+   dashed line, quiet, and it doesn't ask to be looked at */
+.rt-wires path { fill: none; stroke: var(--line); stroke-width: 1.5; transition: opacity .3s; stroke-dasharray: 2 6; }
+/* the way in from an agent is the one wire that is always lit: purple and
+   moving, so the stage reads as what is going through magpie rather than as
+   a diagram. The ways out to the keys keep still until one carries a
+   request, and the one in use takes its colour and goes faster (.lit) */
+.rt-wires path.rt-in { stroke: var(--c6, #8b5cf6); stroke-width: 1.75; stroke-dasharray: 5 7; animation: rtindrift 2.4s linear infinite; }
+/* 24 is two periods of the 12 above, so the dashes meet where the cycle does */
+@keyframes rtindrift { to { stroke-dashoffset: -24; } }
+/* 56 is four periods of the 14 the way in use carries, so its dashes meet
+   themselves where the cycle does */
+@keyframes rtdrift { to { stroke-dashoffset: -56; } }
+.rt-wires path.lit { stroke: var(--agent, var(--muted)); stroke-width: 1.75; stroke-dasharray: 6 8; animation: rtdrift 2.8s linear infinite; }
+/* the way in stays purple when it is the one in use too: it is magpie's own
+   side of the stage, and the colour of the agent that asked is on the
+   flights and on its node */
+.rt-wires path.rt-in.lit { stroke: var(--c6, #8b5cf6); }
+.rt-wires path.live { stroke: var(--agent, var(--muted)); stroke-width: 2; stroke-dasharray: 4 4; animation: rtflow .3s linear infinite; }
+.rt-wires path.rest { opacity: .45; }
 /* a flowing wire is drawn by its copy in .rt-flows, a layer of its own, so
    the wires that don't move aren't drawn again each frame (#3164) */
 .rt-wires path.flown { visibility: hidden; animation: none; }
 .rt-flows { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; will-change: transform; }
-.rt-flows path { fill: none; stroke: var(--agent, var(--muted)); stroke-width: 1.5; stroke-dasharray: 3 5; animation: rtflow .7s linear infinite; }
+.rt-flows path { fill: none; stroke: var(--agent, var(--muted)); stroke-width: 2; stroke-dasharray: 4 4; animation: rtflow .3s linear infinite; }
 @keyframes rtflow { to { stroke-dashoffset: -8; } }
 /* the magpies: one carries each request out, another brings its answer
    back — the dot at the tip of its beak. They fly along the wires and
@@ -53,15 +70,35 @@
 @keyframes rtcome { from { transform: translate(-6px, -10px) scale(.85); opacity: 0; } }
 .rt-srcs { position: relative; z-index: 1; min-width: 0; display: grid; gap: 10px; }
 .rt-srcs.many .rt-node { padding: 8px 8px 7px; }
-.rt-src b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 6px 1px 0; border-radius: 50%; background: var(--agent); vertical-align: middle; }
+/* an agent's dot: green, and breathing, a soft ring going out as it dims, so
+   the node the requests come from reads as the one that is on */
+.rt-src b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 6px 1px 0; border-radius: 50%; background: var(--green); vertical-align: middle; animation: rtbreath 2.6s ease-in-out infinite; }
+@keyframes rtbreath {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 50%, transparent); }
+  50% { opacity: .5; box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 0%, transparent); }
+}
 .rt-srcs.many .rt-node .rt-ic .ic, .rt-srcs.many .rt-node .rt-ic .ic img, .rt-srcs.many .rt-node .rt-ic .ic svg { width: 20px; height: 20px; }
 .rt-node { position: relative; z-index: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px 8px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; text-align: center; }
 .rt-node .rt-ic .ic, .rt-node .rt-bird { width: 26px; height: 26px; margin-bottom: 3px; }
+/* the icon on a line box of its own added its leading, 1.2px a node: the
+   hub's bird, a flex item, had none, and the two cards stood that apart */
+.rt-node .rt-ic { display: flex; }
 .rt-node .rt-ic .ic img, .rt-node .rt-ic .ic svg { width: 26px; height: 26px; }
 .rt-node b { font-size: 13px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rt-node small { font-size: 11px; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rt-hub { border-color: var(--fg); box-shadow: 0 0 0 4px var(--card-2); }
-.rt-hub i { font-style: normal; font-size: 10.5px; font-weight: 560; margin-top: 5px; padding: 1px 8px; border-radius: 999px; background: var(--fg); color: var(--card); }
+.rt-hub { border-color: var(--line); box-shadow: 0 0 0 4px var(--card-2); }
+/* the name and the chip on one line: the chip was a row of its own, and the
+   hub stood taller than the agents beside it */
+.rt-hub-line { display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; max-width: 100%; }
+.rt-hub-line b { min-width: 0; }
+/* the spark before the name, where an agent's dot is and of its weight: the
+   way this magpie routes is drawn, and the words it stands for are read out
+   and hovered, not written. Ten pixels rather than the dot's seven, its arms
+   stroked a hair: a four-point star holds a fraction of a disc's ink, and at
+   seven it read as a speck beside the dot (9.1 against 38.5) */
+.rt-hub i { flex: none; display: inline-flex; align-items: center; color: var(--c6, #8b5cf6); }
+.rt-hub i svg { width: 10px; height: 10px; }
+.rt-hub i svg path { stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; }
 .rt-hub.tick, .rt-src.tick { animation: rttick .4s ease-out; }
 @keyframes rttick { 40% { transform: scale(1.04); } }
 /* one column as wide as the list: a row out of sight is as wide as WebKit
@@ -134,10 +171,10 @@
 .rt-accts .bar i { display: block; height: 100%; width: 0; border-radius: 2px; background: var(--muted); transition: width .4s; }
 .rt-accts li.nobar .bar { display: none; }
 .rt-accts .dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); }
-.rt-accts li.on { border-color: var(--fg); }
+.rt-accts li.on { border-color: var(--accent); }
 .rt-accts li.on em { color: var(--fg); }
-.rt-accts li.on .bar i { background: var(--fg); }
-.rt-accts li.on .dot { background: var(--fg); border-color: var(--fg); }
+.rt-accts li.on .bar i { background: var(--accent); }
+.rt-accts li.on .dot { background: var(--accent); border-color: var(--accent); }
 /* A live dot's pulse: a disk 6px wider all round grows from the dot and
    fades. It moves by transform and opacity, on the compositor: as a
    box-shadow it repainted the page every frame while requests were in
@@ -238,7 +275,22 @@
 .rt-time .vendor { --rt-time: var(--fg-2); }
 .rt-off { padding: 18px 4px; text-align: center; color: var(--muted); font-size: 13px; }
 @media (prefers-reduced-motion: reduce) {
-  .rt-wires path.live, .rt-flows path, .rt-sky .pkt.held, .rt-accts li.new, .rt-accts li.hit, .rt-hub.tick, .rt-src.tick, .rt-cap.in, .masking .pii { animation: none; }
+  /* the drift is what this stage says with, so here it is slower, not
+     stopped: Windows has "animation effects" off by default on many
+     machines, and a stage whose wires stand still reads as a diagram that
+     failed to draw (#2386 refused this; a still wire says less than the
+     dashes did) */
+  /* !important: app.css turns every animation off for this preference with
+     a rule of its own, and this one is later and more particular (4135).
+     The wires that move are slowed here, not stopped */
+  .rt-wires path.rt-in { animation: rtindrift 4s linear infinite !important; }
+  .rt-wires path.lit { animation: rtdrift 3.5s linear infinite !important; }
+  .rt-wires path.live, .rt-flows path { animation: rtflow .4s linear infinite !important; }
+  .rt-wires path.flown { animation: none !important; }
+  /* the dot breathes slower here, rather than standing still: it is the one
+     mark that says this node is the one in use */
+  .rt-src b::before { animation: rtbreath 4.5s ease-in-out infinite !important; }
+  .rt-sky .pkt.held, .rt-accts li.new, .rt-accts li.hit, .rt-hub.tick, .rt-src.tick, .rt-cap.in, .masking .pii { animation: none; }
   .rt-accts li.now .dot::after, .rt-steps li.wait::after { animation: none; }
   .rt-accts li { transition: none; }
 }
@@ -471,8 +523,12 @@ button.rt-session { cursor: pointer; }
    holding it whole, hover included */
 .rt-prov > span.rt-go:hover { color: var(--fg); border-color: var(--fg); }
 .rt-prov > span.rt-go:focus-visible { color: var(--fg); border-color: var(--fg); }
-.rt-hub i.rt-go:hover { box-shadow: 0 0 0 3px var(--card-2), 0 0 0 4px var(--fg); }
-.rt-hub i.rt-go:focus-visible { box-shadow: 0 0 0 3px var(--card-2), 0 0 0 4px var(--fg); }
+.rt-hub i.rt-go { cursor: pointer; transition: color .15s; }
+/* the way to the groups is the spark itself: the chevron the words carry
+   would sit at its foot as a second mark */
+.rt-hub i.rt-go::after { content: none; }
+.rt-hub i.rt-go:hover { color: var(--fg); }
+.rt-hub i.rt-go:focus-visible { color: var(--fg); outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 .rt-go:focus-visible { outline: none; }
 .rt-found { animation: rtfound 1.4s ease-out; }
 @keyframes rtfound { 0%, 40% { box-shadow: inset 0 0 0 2px var(--fg); } 100% { box-shadow: inset 0 0 0 2px transparent; } }
