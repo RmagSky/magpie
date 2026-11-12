@@ -77,6 +77,8 @@ type host struct {
 	panel *application.WebviewWindow
 	main  *application.WebviewWindow
 	tray  *application.SystemTray
+	// remote shows another magpie's page (remote_app.go); main thread only
+	remote *application.WebviewWindow
 	// flapping is set while the tray bird plays its flap, so a second
 	// click in it doesn't start another over it
 	flapping atomic.Bool
@@ -145,6 +147,16 @@ func (h *host) ShowMain(view string) {
 
 // MainShown says whether the window is up.
 func (h *host) MainShown() bool { return application.InvokeSyncWithResult(h.mainShown) }
+
+// mainUp says whether the window is up and whether it is minimised, read
+// together on the main thread.
+func (h *host) mainUp() (up, minimised bool) {
+	application.InvokeSync(func() {
+		up = h.mainShown()
+		minimised = up && h.main.IsMinimised()
+	})
+	return up, minimised
+}
 
 // Import opens the window on an import link, for the user to confirm.
 func (h *host) Import(link string) {
@@ -349,6 +361,7 @@ func Run(version string, showMain bool, link string) error {
 	// magpie before, which hands it the gateway (handover.go).
 	startExe, _ = update.Executable()
 	handoverHost.Store(true)
+	pausable.Store(true) // the gateway paused from its menu (gatewaypause.go)
 	before := 0
 	if startExe != "" {
 		before = takeOver(startExe)
@@ -364,8 +377,9 @@ func Run(version string, showMain bool, link string) error {
 	}
 	// a restart magpie made by itself: back as it was, taking no focus
 	// (quiet_restart.go)
-	quiet := takeQuietRestart()
+	quiet, minimised := takeQuietRestart()
 	quietShow.Store(quiet && showMain)
+	quietMinimised.Store(quiet && showMain && minimised)
 	// before the first webview, which opens WebKit's data where programName says
 	keepWebData()
 	go func() {
@@ -397,6 +411,7 @@ func Run(version string, showMain bool, link string) error {
 	var gw *gateway.Server
 	if ownPage {
 		gw = startBackend()
+		go rewireAgentsOnStart()
 		handler = Handler(h, gw)
 	}
 	// Linux: the magpie before holds the app's D-Bus name until it quits,
@@ -408,6 +423,7 @@ func Run(version string, showMain bool, link string) error {
 	// a quiet start joins the Dock once started (below): Wails activates
 	// an app that starts in it
 	policy := dockPolicy(settings.Load().Dock && !quiet)
+	webView2Prepare()
 	h.app = application.New(application.Options{
 		// Windows and Linux start a new process for a magpie:// link (or a
 		// second launch); it hands its arguments to the running one and quits.
@@ -455,10 +471,11 @@ func Run(version string, showMain bool, link string) error {
 			// Codex's own, for the threads no Codex has open: with magpie
 			// gone they still go on (LukeMa on X)
 			agent.PortCodexRollouts(3 * time.Second)
+			restoreAgentsOnQuit()
 			updates.install(false)
 		},
 		// Wails exits on some webview errors; say why before it does.
-		ErrorHandler: func(err error) { log.Println("magpie:", err) },
+		ErrorHandler: func(err error) { webView2Failed(h.app, err) },
 	})
 	// Windows without the WebView2 runtime can make no window: Wails would
 	// exit on the first, with nothing on screen to say why (#1806). The
@@ -503,9 +520,26 @@ func Run(version string, showMain bool, link string) error {
 	onFonts = h.fontsChanged
 
 	// the menu in the page's language, relabelled when that changes (#301)
-	labels := trayMenuLabels(trayLang(settings.Load().Lang, systemLang), version, "")
+	labels := trayMenuLabels(trayLang(settings.Load().Lang, systemLang), version, "", pausedNow())
 	menu := h.app.NewMenu()
 	open := menu.Add(labels.open).OnClick(func(*application.Context) { h.ShowMain("") })
+	menu.AddSeparator()
+	// the gateway paused, or resumed, without quitting (gatewaypause.go);
+	// what couldn't be done opens the window on Settings, which says it
+	pause := menu.Add(labels.pause).OnClick(func(*application.Context) {
+		go func() {
+			var r pauseJSON
+			if pausedNow() {
+				r = resumeGateway()
+			} else {
+				r = pauseGateway()
+			}
+			if r.Error != "" || r.Fix != nil {
+				log.Printf("gateway pause: %s %s", r.Agent, r.Error)
+				h.ShowMain("settings")
+			}
+		}()
+	})
 	menu.AddSeparator()
 	ver := menu.Add(labels.version).SetEnabled(false)
 	restart := menu.Add(labels.restart).SetHidden(true)
@@ -524,18 +558,20 @@ func Run(version string, showMain bool, link string) error {
 	// The window comes back if it was up, the tray alone if not, as a
 	// restart to update does
 	restartApp := menu.Add(labels.restartApp).OnClick(func(*application.Context) {
-		if restartAsIs(h.MainShown(), "") {
+		up, min := h.mainUp()
+		if restartAsIs(up, "", min) {
 			leave(h.app.Quit)
 		}
 	})
 	quit := menu.Add(labels.quit).OnClick(func(*application.Context) { go h.AskQuit() })
 	var ready string // the version waiting for a restart; on the main thread
 	relabel := func() {
-		l := trayMenuLabels(trayLang(settings.Load().Lang, systemLang), version, ready)
+		l := trayMenuLabels(trayLang(settings.Load().Lang, systemLang), version, ready, pausedNow())
 		if waiting, b := updates.waitingFor(); waiting && ready != "" {
 			l.restart = trayRestartNow(trayLang(settings.Load().Lang, systemLang), b)
 		}
 		open.SetLabel(l.open)
+		pause.SetLabel(l.pause)
 		ver.SetLabel(l.version)
 		restart.SetLabel(l.restart)
 		restartApp.SetLabel(l.restartApp)
@@ -546,6 +582,7 @@ func Run(version string, showMain bool, link string) error {
 		}
 	}
 	onLang = func() { application.InvokeSync(relabel) }
+	onPaused = onLang
 	updates.onReady = func(v string) {
 		application.InvokeSync(func() {
 			ready = v
@@ -554,9 +591,11 @@ func Run(version string, showMain bool, link string) error {
 		})
 	}
 	updates.onWait = func() { application.InvokeSync(relabel) }
-	// Settings' AutoRestart: the window comes back only if it was up (#2096)
+	// Settings' AutoRestart: the window comes back only if it was up
+	// (#2096), and minimised if it was (#3495)
 	updates.autoRestart = func() bool {
-		if restartInto(false, h.MainShown(), "", true) {
+		up, minimised := h.mainUp()
+		if restartInto(false, up, "", true, minimised) {
 			leave(h.app.Quit)
 			return true
 		}
@@ -581,6 +620,8 @@ func Run(version string, showMain bool, link string) error {
 	}()
 	// conversations read into memory, when switched on (Memory tab)
 	go keepDistilling(backendCtx)
+	// memories read for search by meaning, when switched on
+	go keepEmbedding(backendCtx)
 
 	// before the item is made, which starts as hidden as AppKit kept it
 	hiddenAtStart := bringTrayBack()

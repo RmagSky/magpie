@@ -36,13 +36,13 @@ func TestRestartAsIsRelaunchesAsItWas(t *testing.T) {
 			gotExe, gotWindow = x, w
 			return nil
 		}
-		if !restartAsIs(window, "") {
+		if !restartAsIs(window, "", false) {
 			t.Fatalf("window %v: restart failed", window)
 		}
 		if gotExe != exe || gotWindow != window {
 			t.Fatalf("window %v: relaunched %q with window %v", window, gotExe, gotWindow)
 		}
-		if takeQuietRestart() {
+		if quiet, _ := takeQuietRestart(); quiet {
 			t.Fatalf("window %v: a restart the user asked for is marked quiet", window)
 		}
 	}
@@ -71,7 +71,7 @@ func TestRestartAsIsStartsItsOwnPath(t *testing.T) {
 		}
 		return nil
 	}
-	if !restartAsIs(false, "") {
+	if !restartAsIs(false, "", false) {
 		t.Fatal("restart failed")
 	}
 }
@@ -97,10 +97,10 @@ func TestRestartAsIsKeepsRunningWhenTheNewOneWontStart(t *testing.T) {
 	relaunchBinary = func(x, old string, window bool, view string) error {
 		return &update.BlockedError{Err: errors.New("this computer won't run it")}
 	}
-	if restartAsIs(false, "") {
+	if restartAsIs(false, "", false) {
 		t.Fatal("a restart that never started says it did")
 	}
-	if takeQuietRestart() {
+	if quiet, _ := takeQuietRestart(); quiet {
 		t.Fatal("a restart that never started left its mark")
 	}
 }
