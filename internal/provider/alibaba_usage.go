@@ -109,7 +109,8 @@ func TakesAlibabaAccessKey(p Provider) bool {
 // provider in use is on and has the account's access key for, one for each
 // access key and region, named for the first such provider; a region no
 // provider on it has the access key for is a card that says so
-// (accessKeyCard, #1821).
+// (accessKeyCard, #1821), unless a console session of Alibaba's client
+// reads it (alibaba_client.go), which needs no access key.
 func aliPlanQuotas(ctx context.Context) []SubscriptionQuota {
 	type job struct {
 		p    Provider
@@ -127,6 +128,16 @@ func aliPlanQuotas(ctx context.Context) []SubscriptionQuota {
 			continue
 		}
 		if p.AccessKeyID == "" || p.SecretAccessKey == "" {
+			// a session of Alibaba's client reads the region's plan
+			// without an access key, once for all providers on it
+			if _, _, ok := aliClientToken(site.region); ok {
+				if !keyed[site.region] && !seen["client "+site.region] && wantsCard(ctx, p.ID, "") {
+					seen["client "+site.region] = true
+					keyed[site.region] = true
+					jobs = append(jobs, job{p, site})
+				}
+				continue
+			}
 			if AsksAccessKey(p) != "" {
 				keyless = append(keyless, job{p, site})
 			}
@@ -190,7 +201,13 @@ func aliTokenKey(ak string, site aliSite) string { return ak + " " + site.region
 
 // aliReadUsage reads the plan's windows: the console token kept for the
 // access key, made again once when the console says it isn't logged in.
+// With no access key, it takes the token Alibaba's own client holds
+// (alibaba_client.go), which the user got by signing in there; that one
+// magpie can't renew, so a console that refuses it says to sign in again.
 func aliReadUsage(ctx context.Context, ak, sk string, site aliSite, now func() time.Time) ([]QuotaWindow, error) {
+	if ak == "" {
+		return aliReadClientUsage(ctx, site)
+	}
 	key := aliTokenKey(ak, site)
 	for try := 0; ; try++ {
 		aliTokensMu.Lock()
@@ -206,7 +223,7 @@ func aliReadUsage(ctx context.Context, ak, sk string, site aliSite, now func() t
 			aliTokens[key] = t
 			aliTokensMu.Unlock()
 		}
-		raw, err := aliGateway(ctx, t.token, site)
+		raw, err := aliGateway(ctx, t.token, nil, site)
 		if err != nil {
 			if try == 0 && ok && err == errAliNotLogged {
 				continue
@@ -225,6 +242,28 @@ func aliReadUsage(ctx context.Context, ak, sk string, site aliSite, now func() t
 }
 
 var errAliNotLogged = fmt.Errorf("not logged in")
+
+// aliReadClientUsage reads the plan's windows with the token Alibaba's
+// client holds for site's region. The client renews that token when it
+// signs in; magpie can't, so a refusal tells the user to sign in there.
+func aliReadClientUsage(ctx context.Context, site aliSite) ([]QuotaWindow, error) {
+	token, agent, ok := aliClientToken(site.region)
+	if !ok {
+		return nil, fmt.Errorf("this plan's usage is read from a console session: sign in once with Alibaba's Bailian CLI (`bl auth login --console`), or give the account's AccessKey ID and Secret in %s's settings", aliPlanName)
+	}
+	raw, err := aliGateway(ctx, token, agent, site)
+	if err != nil {
+		if err == errAliNotLogged {
+			return nil, fmt.Errorf("Alibaba's console says the session Bailian CLI holds has ended: sign in again with `bl auth login --console`, or give the account's AccessKey ID and Secret in %s's settings", aliPlanName)
+		}
+		return nil, err
+	}
+	ws := aliReadWindows(raw)
+	if len(ws) == 0 {
+		return nil, fmt.Errorf("Alibaba Cloud's console told no window for this plan (it may be unlimited, or not a personal Token Plan): %s", volcHead(raw))
+	}
+	return ws, nil
+}
 
 // aliACSSign is the headers of an ACS3-HMAC-SHA256 request of the
 // control plane's RPC action to host at path, with no query and body, at
@@ -311,12 +350,18 @@ func aliMintToken(ctx context.Context, ak, sk string, site aliSite, now time.Tim
 }
 
 // aliGateway asks the console's usage API with token and gives the
-// business data of the reply (data.DataV2.data.data).
-func aliGateway(ctx context.Context, token string, site aliSite) ([]byte, error) {
+// business data of the reply (data.DataV2.data.data). agent is the
+// console's switchAgent, which the client's own token goes with and a
+// token magpie minted doesn't need.
+func aliGateway(ctx context.Context, token string, agent any, site aliSite) ([]byte, error) {
+	corner := map[string]any{
+		"protocol": "V2", "console": "ONE_CONSOLE", "productCode": "p_efm", "switchUserType": 3, "consoleSite": "BAILIAN_ALIYUN"}
+	if agent != nil {
+		corner["switchAgent"] = agent
+	}
 	params, _ := json.Marshal(map[string]any{
 		"Api": aliUsageAPI, "V": "1.0",
-		"Data": map[string]any{"cornerstoneParam": map[string]any{
-			"protocol": "V2", "console": "ONE_CONSOLE", "productCode": "p_efm", "switchUserType": 3, "consoleSite": "BAILIAN_ALIYUN"}},
+		"Data": map[string]any{"cornerstoneParam": corner},
 	})
 	form := url.Values{"params": {string(params)}, "region": {site.region}}
 	u := "https://" + site.gateway + "/cli/api.json?action=" + site.action + "&product=sfm_bailian&api=" + url.QueryEscape(aliUsageAPI)

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -186,5 +187,55 @@ func TestAliPlanQuotas(t *testing.T) {
 	}
 	if a := got["alibaba-token-plan"]; a.Error == "" || !strings.Contains(a.Error, "AccessKey") {
 		t.Errorf("keyless: %+v", a)
+	}
+}
+
+// TestAliClientToken: Alibaba's own client (Bailian CLI) keeps a console
+// token after a sign-in, in ~/.bailian/config.json, and that token reads
+// the plan's usage as one magpie mints from an access key does. magpie
+// reads the file for the region asked and takes the client's
+// switchAgent with it; a client signed in to another region, or holding
+// no token, gives none.
+func TestAliClientToken(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".bailian")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.json")
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write(`{"token-plan":{"access_token":"tok-sg","console_region":"ap-southeast-1","console_site":"international","console_switch_agent":170375}}`)
+	if tok, agent, ok := aliClientToken("ap-southeast-1"); !ok || tok != "tok-sg" || agent != float64(170375) {
+		t.Fatalf("sg: %q %v %v", tok, agent, ok)
+	}
+	// a token of the other site is not this region's
+	if _, _, ok := aliClientToken("cn-beijing"); ok {
+		t.Fatal("a Singapore session was taken for Beijing's")
+	}
+
+	// no switchAgent, and a token that is only whitespace: no session
+	write(`{"token-plan":{"access_token":"   ","console_region":"ap-southeast-1"}}`)
+	if _, _, ok := aliClientToken("ap-southeast-1"); ok {
+		t.Fatal("an empty token was taken")
+	}
+	write(`{"token-plan":{"access_token":"tok-cn","console_region":"cn-beijing"}}`)
+	if tok, agent, ok := aliClientToken("cn-beijing"); !ok || tok != "tok-cn" || agent != nil {
+		t.Fatalf("cn: %q %v %v", tok, agent, ok)
+	}
+
+	// no client at all
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := aliClientToken("ap-southeast-1"); ok {
+		t.Fatal("a session from no file")
 	}
 }
