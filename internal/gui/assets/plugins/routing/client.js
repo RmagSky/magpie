@@ -4698,18 +4698,27 @@ function routingPage(part) {
     // a key's or a provider's card names no user: one that does is an
     // account's of the same provider, and never theirs
     const mine = quotas.filter((q) => !q.from && provs.some((p) => p && q.provider === p) && (w.kind === "account" || !q.user));
-    if (!mine.length) return null;
     const user = low(w.who);
-    let q = user ? mine.find((x) => low(x.user) === user) : null;
-    // one card whose name speaks of the row's and no other: a plugin tells
-    // an account with what else is on it ("me@example.com +3 [token]")
-    if (!q && user) {
-      const speaks = mine.filter((x) => { const u = low(x.user); return u && (u.includes(user) || user.includes(u)); });
-      if (speaks.length === 1) q = speaks[0];
+    let q = null;
+    if (mine.length) {
+      q = user ? mine.find((x) => low(x.user) === user) : null;
+      // one card whose name speaks of the row's and no other: a plugin tells
+      // an account with what else is on it ("me@example.com +3 [token]")
+      if (!q && user) {
+        const speaks = mine.filter((x) => { const u = low(x.user); return u && (u.includes(user) || user.includes(u)); });
+        if (speaks.length === 1) q = speaks[0];
+      }
+      // a provider with one card that names no user, and no second one to
+      // tell it from: a card naming another user is that account's (#1833)
+      if (!q && mine.length === 1 && !mine[0].user) q = mine[0];
+    } else if (w.kind !== "account" && w.provider) {
+      // a vendor whose plan magpie reads through its plugin files that
+      // card under the plugin's own id (书生's 墨点计划 is intern-inkstone,
+      // while the key serving it is the provider intern): one card under
+      // that name and no other, or which account it is of can't be told
+      const kin = quotas.filter((x) => !x.from && x.provider.startsWith(w.provider + "-"));
+      if (kin.length === 1) q = kin[0];
     }
-    // a provider with one card that names no user, and no second one to
-    // tell it from: a card naming another user is that account's (#1833)
-    if (!q && mine.length === 1 && !mine[0].user) q = mine[0];
     return q && !q.error && figureOf(q) ? q : null;
   }
   // figureOf: what a card says it has left, as the one line a row says, the
