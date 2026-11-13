@@ -3011,8 +3011,9 @@ function routingPage(part) {
       let s, b, named = "";
       // what the Usage page has of it, when routing weighed nothing of
       // its own: an account whose card tells no share, or a key's plan or
-      // money. Read only where a row needs it.
-      const card = !day && !w.known && (w.kind === "account" || w.kind === "key") ? winsOf(w)[0] || cardLine(w) : "";
+      // money, or a provider's one key the same. Read only where a row
+      // needs it.
+      const card = !day && !w.known && ROW_KINDS.includes(w.kind) ? winsOf(w)[0] || cardLine(w) : "";
       if (w.unlisted) s = unlistedWord(w);
       else if (resting) s = restSay(rest);
       else if (w.window) s = t("request longer than its {n} window · passed over", { n: ctxShort(w.window) });
@@ -4677,20 +4678,25 @@ function routingPage(part) {
     return b;
   }
 
-  // cardOf: the Usage page's reading of an account or a key the stage or
-  // the list shows (#1833): its card by the agent it is signed in to (a
-  // plugin's by its provider) and its user, this computer's own. A key's
-  // is its provider's: the plan it bought, or the money left on it, which
-  // routing weighs no window of (#3950) — the row then says what the
-  // Usage page says, not that it isn't known. Null when there is none, or
-  // it has no figure to tell. Nothing is read for it: the readings are
-  // app.js's quotas, as the Usage page has them.
+  // ROW_KINDS: the rows that can hold a reading of their own and say it —
+  // an account's, a key's, or a provider's with one key on, which routing
+  // names no key of (trace.go's weighed)
+  const ROW_KINDS = ["account", "key", "provider"];
+  // cardOf: the Usage page's reading of an account, a key or a provider's
+  // one key the stage or the list shows (#1833): its card by the agent it
+  // is signed in to (a plugin's by its provider) and its user, this
+  // computer's own. A key's is its provider's — the plan it bought, or the
+  // money left on it, which routing weighs no window of (#3950) — and a
+  // provider with one key on is told as "one key", no key's name to say,
+  // so its row reads the same card rather than saying that. Null when
+  // there is none, or it has no figure to tell. Nothing is read for it:
+  // the readings are app.js's quotas, as the Usage page has them.
   function cardOf(w) {
-    if (!Array.isArray(quotas) || (w.kind !== "account" && w.kind !== "key")) return null;
+    if (!Array.isArray(quotas) || !ROW_KINDS.includes(w.kind)) return null;
     const low = (v) => String(v || "").trim().toLowerCase();
     const provs = w.kind === "account" ? [w.agent, w.provider] : [w.provider];
-    // a key's card names no user: one that does is an account's of the
-    // same provider, and never this key's
+    // a key's or a provider's card names no user: one that does is an
+    // account's of the same provider, and never theirs
     const mine = quotas.filter((q) => !q.from && provs.some((p) => p && q.provider === p) && (w.kind === "account" || !q.user));
     if (!mine.length) return null;
     const user = low(w.who);
@@ -4979,11 +4985,11 @@ function routingPage(part) {
         // when it was read is on hover: the line says what is left and
         // when it renews, on one line in every language (danzi002)
         if (!(soon && soon <= n)) asOf = t("as of {time}", { time: clock(a.at) });
-      } else if (w.kind === "account" || w.kind === "key") {
+      } else if (ROW_KINDS.includes(w.kind)) {
         // routing weighs no figure for it (every window of its card is set
         // aside, as a plugin's pooled Cursor plan is, or the card is a
-        // key's plan or balance), but the Usage page read what it has
-        // left: that is said, not "not known" (X)
+        // key's plan or balance, or a provider's one key's), but the Usage
+        // page read what it has left: that is said, not "not known" (X)
         const card = day ? "" : winsOf(w)[0] || cardLine(w);
         if (card) { st = card; carded = true; }
         else if (w.kind === "account") st = t("what's left not known yet");
