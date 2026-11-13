@@ -3007,6 +3007,10 @@ function routingPage(part) {
       // has the account shows (connor_yang on Discord): the request's
       // own, not each request's words
       let s, b, named = "";
+      // what the Usage page has of it, when routing weighed nothing of
+      // its own: an account whose card tells no share, or a key's plan or
+      // money. Read only where a row needs it.
+      const card = !day && !w.known && (w.kind === "account" || w.kind === "key") ? winsOf(w)[0] || cardLine(w) : "";
       if (w.unlisted) s = unlistedWord(w);
       else if (resting) s = restSay(rest);
       else if (w.window) s = t("request longer than its {n} window · passed over", { n: ctxShort(w.window) });
@@ -3046,10 +3050,11 @@ function routingPage(part) {
           : b === "sooner" && soon ? quota(w, "{n} used · renews in {d} · one renewing sooner goes first", "{n} left · renews in {d} · one renewing sooner goes first", { d: dur(soon - n) })
           : b === "expires" && soon ? quota(w, "{n} used · renews in {d} · one whose credits expire sooner goes first", "{n} left · renews in {d} · one whose credits expire sooner goes first", { d: dur(soon - n) })
           : soon ? quota(w, "{n} used · renews in {d}", "{n} left · renews in {d}", { d: dur(soon - n) }) : quota(w, "{n} used", "{n} left");
-      } else if (w.kind === "account") s = (!day && winsOf(w)[0]) || t("what's left not known yet");
+      } else if (w.kind === "account") s = card || t("what's left not known yet");
       else if (w.routing === "usage") s = t("{n} tokens lately", { n: tokens(w.tokens || 0) });
       else if (w.aside) s = t("{api} only · after the others", { api: API[w.speaks] || w.speaks || t("any API") });
       else if (w.speaks) s = t("{api} only", { api: API[w.speaks] || w.speaks });
+      else if (card) s = card;
       else s = w.kind === "key" ? t("API key") : t("one key");
       // when a known allowance renews stays on its row whatever the row is
       // doing (dzxx0496 on Discord): answering, kept for last, passed over.
@@ -4670,17 +4675,52 @@ function routingPage(part) {
     return b;
   }
 
-  // cardOf: the Usage page's reading of a subscription account the stage
-  // or the list shows (#1833): its card by the agent it is signed in to
-  // (a plugin's by its provider) and its user, this computer's own; null
-  // when there is none, or it holds no windows. Nothing is read for it:
-  // the readings are app.js's quotas, as the Usage page has them.
+  // cardOf: the Usage page's reading of an account or a key the stage or
+  // the list shows (#1833): its card by the agent it is signed in to (a
+  // plugin's by its provider) and its user, this computer's own. A key's
+  // is its provider's: the plan it bought, or the money left on it, which
+  // routing weighs no window of (#3950) — the row then says what the
+  // Usage page says, not that it isn't known. Null when there is none, or
+  // it has no figure to tell. Nothing is read for it: the readings are
+  // app.js's quotas, as the Usage page has them.
   function cardOf(w) {
-    if (w.kind !== "account" || !Array.isArray(quotas)) return null;
-    const user = (w.who || "").trim().toLowerCase();
-    const mine = quotas.filter((q) => !q.from && q.kind === "subscription" && (q.provider === w.agent || q.provider === w.provider));
-    const q = mine.find((q) => (q.user || "").trim().toLowerCase() === user) || (mine.length === 1 && !mine[0].user ? mine[0] : null);
-    return q && !q.error && q.windows?.length ? q : null;
+    if (!Array.isArray(quotas) || (w.kind !== "account" && w.kind !== "key")) return null;
+    const low = (v) => String(v || "").trim().toLowerCase();
+    const provs = w.kind === "account" ? [w.agent, w.provider] : [w.provider];
+    // a key's card names no user: one that does is an account's of the
+    // same provider, and never this key's
+    const mine = quotas.filter((q) => !q.from && provs.some((p) => p && q.provider === p) && (w.kind === "account" || !q.user));
+    if (!mine.length) return null;
+    const user = low(w.who);
+    let q = user ? mine.find((x) => low(x.user) === user) : null;
+    // one card whose name speaks of the row's and no other: a plugin tells
+    // an account with what else is on it ("me@example.com +3 [token]")
+    if (!q && user) {
+      const speaks = mine.filter((x) => { const u = low(x.user); return u && (u.includes(user) || user.includes(u)); });
+      if (speaks.length === 1) q = speaks[0];
+    }
+    // a provider with one card that names no user, and no second one to
+    // tell it from: a card naming another user is that account's (#1833)
+    if (!q && mine.length === 1 && !mine[0].user) q = mine[0];
+    return q && !q.error && figureOf(q) ? q : null;
+  }
+  // figureOf: what a card says it has left, as one line, the way the
+  // Usage page tells it: its balance when it names one (a key's money, a
+  // plugin's daily lot), else the window it leads with. A card whose
+  // windows are all notes of its own (a plugin's proxy address) has no
+  // figure: those are no allowance, and a row says it isn't known rather
+  // than repeat them.
+  function figureOf(q) {
+    if (q.balance) return t("Balance") + " " + q.balance;
+    const ws = familyWindows(q.windows) || [];
+    const w = ws.find((x) => !x.text) || (q.plan ? ws.find((x) => x.text && x.display) : null);
+    return w ? t(w.name) + " " + quotaText(w) : null;
+  }
+  // cardLine: that line of a row's, "" when the Usage page has no figure
+  // for it either
+  function cardLine(w) {
+    const q = cardOf(w);
+    return q ? figureOf(q) : "";
   }
   // foldQuota: what a fold's accounts have left together, from the Usage
   // page's readings (mergeQuotas), as its strip of all of a provider's
@@ -4936,13 +4976,14 @@ function routingPage(part) {
         // when it was read is on hover: the line says what is left and
         // when it renews, on one line in every language (danzi002)
         if (!(soon && soon <= n)) asOf = t("as of {time}", { time: clock(a.at) });
-      } else if (w.kind === "account") {
+      } else if (w.kind === "account" || w.kind === "key") {
         // routing weighs no figure for it (every window of its card is set
-        // aside, as a plugin's pooled Cursor plan is), but the Usage page
-        // read what it has left: that is said, not "not known" (X)
-        const card = day ? [] : winsOf(w);
-        if (card.length) { st = card[0]; carded = true; }
-        else st = t("what's left not known yet");
+        // aside, as a plugin's pooled Cursor plan is, or the card is a
+        // key's plan or balance), but the Usage page read what it has
+        // left: that is said, not "not known" (X)
+        const card = day ? "" : winsOf(w)[0] || cardLine(w);
+        if (card) { st = card; carded = true; }
+        else if (w.kind === "account") st = t("what's left not known yet");
       } else st = "";
       const tally = el("div", "tally");
       // refused for its sign-in, and not answered since: it is to be signed
