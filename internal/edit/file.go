@@ -210,6 +210,24 @@ func WriteAtomic(path string, data []byte) error {
 		return err
 	}
 	if err := steady.Rename(tmpName, path); err != nil {
+		// A file another program holds open without allowing it to be
+		// replaced is written in place instead: WorkBuddy keeps its
+		// settings.json open while it runs, so a rename over it is
+		// "Access is denied" (the file itself is opened for writing
+		// without trouble). A file really read-only fails to open and
+		// keeps the error of the rename.
+		if f, oerr := os.OpenFile(path, os.O_WRONLY, 0); oerr == nil {
+			cleanup()
+			if werr := writeInPlace(f, data); werr == nil {
+				steady.RemoveStaleTemps(path)
+				return nil
+			} else {
+				return fmt.Errorf("%w (writing it in place: %w)", err, werr)
+			}
+		} else {
+			cleanup()
+			return fmt.Errorf("%w (opening it for writing: %w)", err, oerr)
+		}
 		cleanup()
 		return err
 	}
