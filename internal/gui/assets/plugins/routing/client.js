@@ -3013,7 +3013,7 @@ function routingPage(part) {
       // its own: an account whose card tells no share, or a key's plan or
       // money, or a provider's one key the same. Read only where a row
       // needs it.
-      const card = !day && !w.known && ROW_KINDS.includes(w.kind) ? winsOf(w)[0] || cardLine(w) : "";
+      const card = !day && !w.known && ROW_KINDS.includes(w.kind) ? cardLine(w) : "";
       if (w.unlisted) s = unlistedWord(w);
       else if (resting) s = restSay(rest);
       else if (w.window) s = t("request longer than its {n} window · passed over", { n: ctxShort(w.window) });
@@ -4712,17 +4712,22 @@ function routingPage(part) {
     if (!q && mine.length === 1 && !mine[0].user) q = mine[0];
     return q && !q.error && figureOf(q) ? q : null;
   }
-  // figureOf: what a card says it has left, as one line, the way the
-  // Usage page tells it: its balance when it names one (a key's money, a
-  // plugin's daily lot), else the window it leads with. A card whose
-  // windows are all notes of its own (a plugin's proxy address) has no
-  // figure: those are no allowance, and a row says it isn't known rather
-  // than repeat them.
+  // figureOf: what a card says it has left, as the one line a row says, the
+  // way the Usage page tells it: its balance when it names one (a key's
+  // money, a plugin's daily lot), else the window it leads with — and every
+  // text row of it when it holds no share at all, as Loomy's 5000 credits a
+  // day and 12104 kept stand side by side on its card: with no share among
+  // them there is no fullest to speak for the rest. A card whose windows are
+  // all notes of its own (a plugin's proxy address) has no figure: those are
+  // no allowance, and a row says it isn't known rather than repeat them.
   function figureOf(q) {
     if (q.balance) return t("Balance") + " " + q.balance;
     const ws = familyWindows(q.windows) || [];
-    const w = ws.find((x) => !x.text) || (q.plan ? ws.find((x) => x.text && x.display) : null);
-    return w ? t(w.name) + " " + quotaText(w) : null;
+    const line = (x) => t(x.name) + " " + quotaText(x) + (x.resetsAt ? " · " + resetInText(new Date(x.resetsAt)) : "");
+    const share = ws.find((x) => !x.text);
+    if (share) return line(share);
+    const told = q.plan ? ws.filter((x) => x.text && x.display) : [];
+    return told.length ? told.map(line).join(" · ") : null;
   }
   // cardLine: that line of a row's, "" when the Usage page has no figure
   // for it either
@@ -4990,7 +4995,7 @@ function routingPage(part) {
         // aside, as a plugin's pooled Cursor plan is, or the card is a
         // key's plan or balance, or a provider's one key's), but the Usage
         // page read what it has left: that is said, not "not known" (X)
-        const card = day ? "" : winsOf(w)[0] || cardLine(w);
+        const card = day ? "" : cardLine(w);
         if (card) { st = card; carded = true; }
         else if (w.kind === "account") st = t("what's left not known yet");
       } else st = "";
