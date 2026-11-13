@@ -682,3 +682,98 @@ func TestBiliVersionPastItsWarnings(t *testing.T) {
 		}
 	}
 }
+
+// TestBiliWorkBuddyThroughPrefix: WorkBuddy had no row on billion-context's
+// page. bili has no plugin for it and no launcher, and each of its models
+// carries its own address in models.json, so it goes through the /bili/
+// prefix as dsh does: switched on, bili start answers and every entry is
+// behind the prefix; off, they are on the gateway again and magpie's bili
+// start ends. bili's plugin installer never runs for it.
+func TestBiliWorkBuddyThroughPrefix(t *testing.T) {
+	h := sandbox(t)
+	f := newFakeBili(t, h)
+	if err := provider.Save(provider.Provider{ID: "deepseek", Name: "DeepSeek", Chat: "https://api.deepseek.com/v1", Key: "k", Models: []string{"pro"}}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(h, ".workbuddy")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "models.json")
+	write(t, path, "[]")
+	gw := gateway.URL() + "/v1"
+	var buddy *agent.Agent
+	for _, a := range detected() {
+		if a.ID == "workbuddy" {
+			buddy = a
+		}
+	}
+	if buddy == nil {
+		t.Fatal("WorkBuddy not detected")
+	}
+	if err := buddy.Field("provider").Set("magpie"); err != nil {
+		t.Fatal(err)
+	}
+
+	serving, served, stopped := false, 0, 0
+	was := []any{biliServe, biliStop, biliServing}
+	biliServe = func(string) error { served++; serving = true; return nil }
+	biliStop = func() { stopped++; serving = false }
+	biliServing = func() bool { return serving }
+	t.Cleanup(func() {
+		biliServe = was[0].(func(string) error)
+		biliStop = was[1].(func())
+		biliServing = was[2].(func() bool)
+	})
+
+	if on, ok := biliOnFor(t)["workbuddy"]; !ok || on {
+		t.Fatalf("workbuddy offered %v, on %v", ok, on)
+	}
+	v, err := SetBili("workbuddy", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(v.Restart, []string{"workbuddy"}) || v.Backup == "" {
+		t.Fatalf("restart %v, backup %q", v.Restart, v.Backup)
+	}
+	urls := func() []string {
+		var ms []struct {
+			URL string `json:"url"`
+		}
+		if err := json.Unmarshal([]byte(read(t, path)), &ms); err != nil {
+			t.Fatalf("%v\n%s", err, read(t, path))
+		}
+		var out []string
+		for _, m := range ms {
+			out = append(out, m.URL)
+		}
+		return out
+	}
+	if got := urls(); len(got) != 1 || got[0] != biliPrefix+gw+"/chat/completions" || served != 1 {
+		t.Fatalf("served %d, models %v", served, got)
+	}
+	if !biliOnFor(t)["workbuddy"] {
+		t.Fatal("workbuddy isn't shown on")
+	}
+	serving = false
+	keepBiliServe(context.Background())
+	if served != 2 {
+		t.Fatalf("bili start run %d times, want 2", served)
+	}
+	// a sync keeps the prefix
+	if err := buddy.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if got := urls(); len(got) != 1 || got[0] != biliPrefix+gw+"/chat/completions" {
+		t.Fatalf("after a sync: %v", got)
+	}
+	if _, err := SetBili("workbuddy", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := urls(); len(got) != 1 || got[0] != gw+"/chat/completions" || stopped != 1 || biliOnFor(t)["workbuddy"] {
+		t.Fatalf("stopped %d, models %v", stopped, got)
+	}
+	if len(filter(f.runs, "plugin install", "plugin remove")) != 0 {
+		t.Fatalf("ran %v", f.runs)
+	}
+}

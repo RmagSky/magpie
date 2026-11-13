@@ -74,6 +74,19 @@ var biliURLLanes = map[string]biliURLLane{
 		on:  func(a *agent.Agent) bool { return strings.HasPrefix(agent.DshURL(a), biliPrefix) },
 		set: agent.DshThrough,
 	},
+	// WorkBuddy has no plugin of bili's and no launcher, and its models
+	// carry their own address in models.json, one entry each: they all go
+	// through the prefix as dsh's route does, and a sync keeps it
+	// (agent.WorkBuddyThrough). Both builds read their own models.json, so
+	// each is its own lane (#1494).
+	"workbuddy": {
+		on:  func(a *agent.Agent) bool { return strings.HasPrefix(agent.WorkBuddyURL(a), biliPrefix) },
+		set: agent.WorkBuddyThrough,
+	},
+	"workbuddy-ai": {
+		on:  func(a *agent.Agent) bool { return strings.HasPrefix(agent.WorkBuddyURL(a), biliPrefix) },
+		set: agent.WorkBuddyThrough,
+	},
 }
 
 // biliServing says bili start answers at biliOrigin: its health is

@@ -34,6 +34,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -215,11 +216,49 @@ func workbuddyWired(path string) bool {
 // (zcodeAddress): a sync brings the models up to date, not the address.
 func workbuddyWrite(path string, on bool) error { return buddyWrite(path, "workbuddy", on) }
 
+// WorkBuddyThrough points magpie's models in a's models.json (a, WorkBuddy
+// or WorkBuddy AI) at the gateway through prefix, an address a local proxy
+// takes the gateway's after (billion-context's http://127.0.0.1:8787/bili/),
+// "" for the gateway itself, and a sync keeps it (buddyWriteRoute). bili has
+// neither a plugin nor a launcher for WorkBuddy, so it goes through the
+// /bili/ prefix its docs give any client whose model address can be edited;
+// each entry carries its own address, so every one of them moves. WorkBuddy
+// must be on magpie already.
+func WorkBuddyThrough(a *Agent, prefix string) error {
+	if a == nil || (a.ID != "workbuddy" && a.ID != "workbuddy-ai") {
+		return fmt.Errorf("not WorkBuddy")
+	}
+	if !workbuddyWired(a.Path) {
+		return fmt.Errorf("connect %s to magpie first: pick magpie's models for it on the Agents page", a.Name)
+	}
+	return buddyWriteRoute(a.Path, a.ID, true, place{}, buddyRoute{prefix: prefix})
+}
+
+// WorkBuddyURL is the url of magpie's first model in a's models.json (a,
+// WorkBuddy or WorkBuddy AI), "" without one.
+func WorkBuddyURL(a *Agent) string {
+	d, _ := workbuddyRead(a.Path)
+	for _, raw := range d.models {
+		if e, ok := workbuddyMine(raw); ok && e.URL != "" {
+			return e.URL
+		}
+	}
+	return ""
+}
+
 // buddyWrite is workbuddyWrite for an agent that reads this models.json:
 // WorkBuddy, or CodeBuddy Code (codebuddy.go), whose models go under the
 // agent's own key. A new file is a bare list for WorkBuddy, as it writes
 // one, and {"models":[…]} for CodeBuddy Code, as its docs give it.
 func buddyWrite(path, agent string, on bool) error { return buddyWriteAt(path, agent, on, place{}) }
+
+// buddyRoute is where a write puts magpie's models: as models.json has
+// them (a sync, a pick, WorkBuddy's own save), or at an address given
+// outright (WorkBuddyThrough): the gateway itself when prefix is "".
+type buddyRoute struct {
+	keep   bool
+	prefix string
+}
 
 // buddyWriteAt is buddyWrite for the agent at a place. One in a WSL distro
 // (where.base set) is written the gateway as the distro reaches it, with the
@@ -227,7 +266,26 @@ func buddyWrite(path, agent string, on bool) error { return buddyWriteAt(path, a
 // view of Windows, which moves, so it is never kept as a magpie of the
 // user's on another machine.
 func buddyWriteAt(path, agent string, on bool, where place) error {
+	return buddyWriteRoute(path, agent, on, where, buddyRoute{keep: true})
+}
+
+// buddyWriteRoute is buddyWriteAt with the address magpie's models are
+// given (buddyRoute). A kept one is the prefix every entry already goes
+// through (that of billion-context's /bili/, or a local proxy's route), so
+// a sync doesn't write it away.
+func buddyWriteRoute(path, agent string, on bool, where place, route buddyRoute) error {
 	away := where.base != nil
+	want := gatewayV1() + "/chat/completions"
+	// the prefix magpie's are behind already, one local proxy's in front of
+	// every address the file has (billion-context's /bili/, chainPrefix): a
+	// sync keeps it, as it keeps the address of a magpie on another machine
+	through := ""
+	if !away && route.keep {
+		was, _ := edit.Read(path)
+		if p := chainPrefix(was, gatewayV1()); p != "" {
+			through = p + want
+		}
+	}
 	d, err := workbuddyRead(path)
 	if err != nil {
 		return err
@@ -281,6 +339,14 @@ func buddyWriteAt(path, agent string, on bool, where place) error {
 	if !on && len(ours) == 0 {
 		return nil
 	}
+	// the address they are written at: through a prefix when one is given,
+	// else the one they already have, else the gateway
+	url := want
+	if !away && route.prefix != "" {
+		url = route.prefix + want
+	} else if !away && route.keep && through != "" {
+		url = through
+	}
 	var add []json.RawMessage
 	var ids []string
 	if on {
@@ -302,6 +368,8 @@ func buddyWriteAt(path, agent string, on bool, where place) error {
 			}
 			if away {
 				e["url"], e["apiKey"] = where.v1()+"/chat/completions", agentKeyAt(agent, where.gw())
+			} else {
+				e["url"] = url
 			}
 			if remote != "" {
 				e["url"] = remote

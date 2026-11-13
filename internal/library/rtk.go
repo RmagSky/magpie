@@ -54,6 +54,9 @@ type rtkSpec struct {
 	// dir is the agent's folder, made first: rtk writes nothing for an
 	// agent whose folder isn't there yet
 	dir func(a *agent.Agent) string
+	// write is the hook magpie writes itself, for an agent rtk's installer
+	// has no agent for (WorkBuddy): rtk init isn't run for it at all
+	write func(a *agent.Agent) error
 	// withClaude: the installer gives it to Claude Code too, which is
 	// pointed at a folder thrown away after
 	withClaude bool
@@ -257,6 +260,20 @@ var rtkSpecs = map[string]rtkSpec{
 		dir: func(a *agent.Agent) string { return a.Dir },
 		env: func(a *agent.Agent) []string { return []string{"HERMES_HOME=" + a.Dir} },
 	},
+	// WorkBuddy (Tencent's CodeBuddy desktop app) and WorkBuddy AI, the
+	// international build, which reads ~/.workbuddy-ai instead of
+	// ~/.workbuddy: rtk init has no WorkBuddy agent (src/hooks/init in rtk
+	// 1.2.0), and rtk-ai/rtk#1967, which adds CodeBuddy Code, writes to
+	// ~/.codebuddy and is still open. Its hooks are Claude Code's, though —
+	// <its folder>/settings.json's hooks.<Event>: [{matcher, hooks:
+	// [{type, command, timeout}]}], matcher a pattern on the tool's name —
+	// and its shell tool is Bash. What it does with a hook's answer it
+	// reads from hookSpecificOutput.updatedInput (modifiedInput:
+	// i?.updatedInput in its CLI, codebuddy-lite-wb.mjs), which is what
+	// rtk hook claude prints. So magpie writes that hook itself (write),
+	// and never runs rtk init for it.
+	"workbuddy":    workbuddyRTK(),
+	"workbuddy-ai": workbuddyRTK(),
 }
 
 // rtkNoHook are agents RTK has no hook for, and why: the Library lists
@@ -312,6 +329,25 @@ func droidHookFiles(a *agent.Agent) []droidHookFile {
 		{filepath.Join(a.Dir, "hooks.json"), "PreToolUse"},
 		{filepath.Join(a.Dir, "hooks", "hooks.json"), "PreToolUse"},
 		{filepath.Join(a.Dir, "settings.json"), "hooks.PreToolUse"},
+	}
+}
+
+// workbuddyHook is what WorkBuddy's hook runs: rtk's Claude Code hook,
+// which reads the payload WorkBuddy sends (hook_event_name, tool_name,
+// tool_input) and answers in hookSpecificOutput.updatedInput.
+const workbuddyHook = "rtk hook claude"
+
+// workbuddyRTK is how WorkBuddy keeps rtk, for both builds: the hook rtk's
+// installer writes into Claude Code's settings.json, in its own, which
+// magpie writes itself (write).
+func workbuddyRTK() rtkSpec {
+	settings := func(a *agent.Agent) string { return filepath.Join(a.Dir, "settings.json") }
+	return rtkSpec{
+		has:    func(a *agent.Agent) bool { return contains(settings(a), workbuddyHook) },
+		files:  func(a *agent.Agent) []string { return []string{settings(a)} },
+		remove: func(a *agent.Agent) error { return dropHook(settings(a), "hooks.PreToolUse", workbuddyHook) },
+		dir:    func(a *agent.Agent) string { return a.Dir },
+		write:  func(a *agent.Agent) error { return addHook(settings(a), "hooks.PreToolUse", "Bash", workbuddyHook, 30) },
 	}
 }
 
@@ -487,6 +523,39 @@ func rm(paths ...string) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// addHook adds command to the hook groups at key, matching the tools
+// matcher does, unless one there already runs it: the group rtk's own
+// installer writes for Claude Code, {matcher, hooks: [{type: "command",
+// command, timeout}]}, so dropHook takes it out the same way. The rest of
+// the array is left as it was, the user's own groups with it.
+func addHook(path, key, matcher, command string, timeout int) error {
+	var list []json.RawMessage
+	if raw, ok := edit.GetJSONRaw(path, key); ok {
+		if err := json.Unmarshal([]byte(raw), &list); err != nil {
+			return fmt.Errorf("%s: %s isn't a list", path, key)
+		}
+	}
+	for _, e := range list {
+		if bytes.Contains(e, []byte(command)) {
+			return nil
+		}
+	}
+	type call struct {
+		Type    string `json:"type"`
+		Command string `json:"command"`
+		Timeout int    `json:"timeout,omitempty"`
+	}
+	type group struct {
+		Matcher string `json:"matcher"`
+		Hooks   []call `json:"hooks"`
+	}
+	entry, err := json.Marshal(group{Matcher: matcher, Hooks: []call{{Type: "command", Command: command, Timeout: timeout}}})
+	if err != nil {
+		return err
+	}
+	return edit.SetJSON(path, edit.KV{Path: key, Value: append(list, entry)})
 }
 
 // dropHook takes the hooks whose command has mark out of the array at key:
@@ -1073,6 +1142,20 @@ func rtkInstall(bin string, a *agent.Agent) error {
 	}
 	if err := os.MkdirAll(sp.dir(a), 0o755); err != nil {
 		return err
+	}
+	if sp.write != nil {
+		// rtk has no installer agent for it (WorkBuddy): magpie writes the
+		// hook rtk would have, so rtk's own binary is never run for it
+		if a.WSL != "" {
+			return fmt.Errorf("magpie writes rtk's hook for %s only where it runs here, not in WSL %s", a.Name, a.WSL)
+		}
+		if err := sp.write(a); err != nil {
+			return err
+		}
+		if !sp.has(a) {
+			return fmt.Errorf("rtk's hook isn't in %s after magpie wrote it", strings.Join(sp.files(a), ", "))
+		}
+		return nil
 	}
 	if a.WSL != "" {
 		return rtkInstallWSL(bin, a, sp)

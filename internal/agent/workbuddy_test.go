@@ -266,3 +266,77 @@ func TestWorkBuddyAIWritesItsOwnFolder(t *testing.T) {
 		t.Fatal("WorkBuddy AI followed WORKBUDDY_CONFIG_DIR")
 	}
 }
+
+// TestWorkBuddyThroughBili: WorkBuddy has neither a plugin of bili's nor a
+// launcher, and its models each carry their own address in models.json, so
+// bili's /bili/ prefix goes into every entry (WorkBuddyThrough), and what
+// keeps them up to date keeps it: a sync, and a pick in the picker. Off,
+// they are on the gateway again.
+func TestWorkBuddyThroughBili(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("WORKBUDDY_CONFIG_DIR", "")
+	if err := provider.Save(provider.Provider{ID: "deepseek", Name: "DeepSeek", Chat: "https://api.deepseek.com/v1", Key: "k", Models: []string{"pro", "flash"}}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".workbuddy", "models.json")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	os.WriteFile(path, []byte(`[{"id":"qwen-local","local":true}]`), 0o600)
+	a := workbuddy(home)
+	const prefix = "http://127.0.0.1:8787/bili/"
+
+	if err := WorkBuddyThrough(a, prefix); err == nil {
+		t.Fatal("put a WorkBuddy not on magpie through bili")
+	}
+	if err := a.Field("provider").Set(magpieID); err != nil {
+		t.Fatal(err)
+	}
+	want := func(when, before string) {
+		t.Helper()
+		var ms []map[string]any
+		b, _ := os.ReadFile(path)
+		if err := json.Unmarshal(b, &ms); err != nil {
+			t.Fatalf("%s: %v\n%s", when, err, b)
+		}
+		if len(ms) != 3 || ms[0]["id"] != "qwen-local" {
+			t.Fatalf("%s: models %v", when, ms)
+		}
+		for _, m := range ms[1:] {
+			if m["url"] != before+gatewayV1()+"/chat/completions" {
+				t.Fatalf("%s: %v", when, m)
+			}
+		}
+	}
+	want("on the gateway", "")
+	if err := WorkBuddyThrough(a, prefix); err != nil {
+		t.Fatal(err)
+	}
+	want("through bili", prefix)
+	if got := WorkBuddyURL(a); got != prefix+gatewayV1()+"/chat/completions" {
+		t.Fatalf("WorkBuddyURL %q", got)
+	}
+	// a sync keeps it, and so does a pick in the picker
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	want("after a sync", prefix)
+	if err := a.Field("provider").Set(magpieID); err != nil {
+		t.Fatal(err)
+	}
+	want("after a pick", prefix)
+
+	if err := WorkBuddyThrough(a, ""); err != nil {
+		t.Fatal(err)
+	}
+	want("off", "")
+	if got := WorkBuddyURL(a); got != gatewayV1()+"/chat/completions" {
+		t.Fatalf("WorkBuddyURL %q off", got)
+	}
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	want("off, after a sync", "")
+}
