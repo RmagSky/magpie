@@ -1106,35 +1106,6 @@ func restartInto(web, window bool, view string, bySelf bool) bool {
 		return false
 	}
 	updatedInApp(version) // its first start leaves the notes to Settings (#525)
-	return relaunch(web, window, view, bySelf, minimised, bundle, exe)
-}
-
-// restartAsIs starts this magpie again as it is, with nothing downloaded or
-// installed: the tray's Restart magpie, for when the binary or a file beside
-// it changed and quitting and opening it again was the only way to pick it
-// up. A staged update still goes in, as it does on any restart; a binary
-// this one can't replace (a package manager's, one out of reach) is started
-// from where it was started.
-func restartAsIs(window bool, view string, minimised bool) bool {
-	if pending.Load() != nil {
-		return false // a handover under way restarts already
-	}
-	bundle, exe := updates.bundle, updates.exe
-	if bundle == "" && exe == "" {
-		exe = startExe
-	}
-	if bundle == "" && exe == "" {
-		log.Println("restart: this magpie's own path is unknown")
-		return false
-	}
-	updates.install(false) // whatever waited for a restart goes in; none, nothing happens
-	return relaunch(false, window, view, false, minimised, bundle, exe)
-}
-
-// relaunch is the last of a restart: the mark that says whether the new one
-// comes back quietly, the gateway handed over where it can be, and, where it
-// can't, the new magpie started to open once this one is gone.
-func relaunch(web, window bool, view string, bySelf, minimised bool, bundle, exe string) bool {
 	if bySelf && !web {
 		markQuietRestart() // it comes back without taking focus
 	} else {
@@ -1162,6 +1133,55 @@ func relaunch(web, window bool, view string, bySelf, minimised bool, bundle, exe
 	if errors.As(err, new(*update.BlockedError)) {
 		// the new version didn't start and this one is back in its place
 		// (#894): it runs on, and says why
+		os.Remove(filepath.Join(settings.Dir(), updatedInAppFile))
+		unmarkQuietRestart()
+		updates.mu.Lock()
+		updates.wontStart(err)
+		updates.mu.Unlock()
+		return false
+	}
+	if err != nil {
+		log.Println("update:", err)
+	}
+	return true
+}
+
+// restartAsIs starts this magpie again as it is, with nothing downloaded or
+// installed: the tray's Restart magpie, for when the binary or a file beside
+// it changed and quitting and opening it again was the only way to pick it
+// up. A staged update still goes in, as it does on any restart; a binary
+// this one can't replace (a package manager's, one out of reach) is started
+// from where it was started.
+func restartAsIs(window bool, view string) bool {
+	if pending.Load() != nil {
+		return false // a handover under way restarts already
+	}
+	bundle, exe := updates.bundle, updates.exe
+	if bundle == "" && exe == "" {
+		exe = startExe
+	}
+	if bundle == "" && exe == "" {
+		log.Println("restart: this magpie's own path is unknown")
+		return false
+	}
+	updates.install(false) // whatever waited for a restart goes in; none, nothing happens
+	// this one was asked for, so it comes to the front, not quietly
+	unmarkQuietRestart()
+	if bundle != "" && beginHandover(bundle, "", window, "", false) ||
+		bundle == "" && beginHandover("", exe, window, view, false) {
+		return true
+	}
+	var err error
+	if bundle != "" {
+		err = update.Relaunch(bundle, window, false)
+	} else {
+		updates.mu.Lock()
+		aside := updates.aside
+		updates.mu.Unlock()
+		err = relaunchBinary(exe, aside, window, view)
+	}
+	if errors.As(err, new(*update.BlockedError)) {
+		// the new version didn't start and this one is back in its place (#894)
 		os.Remove(filepath.Join(settings.Dir(), updatedInAppFile))
 		unmarkQuietRestart()
 		updates.mu.Lock()

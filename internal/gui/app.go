@@ -567,8 +567,7 @@ func Run(version string, showMain bool, link string) error {
 	// The window comes back if it was up, the tray alone if not, as a
 	// restart to update does
 	restartApp := menu.Add(labels.restartApp).OnClick(func(*application.Context) {
-		up, min := h.mainUp()
-		if restartAsIs(up, "", min) {
+		if restartAsIs(h.MainShown(), "") {
 			leave(h.app.Quit)
 		}
 	})
