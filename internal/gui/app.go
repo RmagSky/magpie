@@ -551,9 +551,20 @@ func Run(version string, showMain bool, link string) error {
 	})
 	menu.AddSeparator()
 	ver := menu.Add(labels.version).SetEnabled(false)
-	restart := menu.Add(labels.restart).SetHidden(true)
+	var ready string // the version waiting for a restart; on the main thread
+	restart := menu.Add(labels.restart)
 	restart.OnClick(func(*application.Context) {
 		// the window comes back if it was open; the tray alone if not
+		if updates.json().State != "ready" {
+			// no update: magpie as it is (restart.go), its requests
+			// handed over where the gateway can be
+			go func() {
+				if restartAsIs(h.MainShown(), "") {
+					leave(h.app.Quit)
+				}
+			}()
+			return
+		}
 		now := func() bool {
 			if restartToUpdate(false, h.MainShown(), "") {
 				leave(h.app.Quit)
@@ -563,16 +574,7 @@ func Run(version string, showMain bool, link string) error {
 		}
 		updates.restartAsked(now)
 	})
-	// restart as it is: this magpie again, with no version waiting for it.
-	// The window comes back if it was up, the tray alone if not, as a
-	// restart to update does
-	restartApp := menu.Add(labels.restartApp).OnClick(func(*application.Context) {
-		if restartAsIs(h.MainShown(), "") {
-			leave(h.app.Quit)
-		}
-	})
-	quit := menu.Add(labels.quit).OnClick(func(*application.Context) { go h.AskQuit() })
-	var ready string // the version waiting for a restart; on the main thread
+		quit := menu.Add(labels.quit).OnClick(func(*application.Context) { go h.AskQuit() })
 	relabel := func() {
 		l := trayMenuLabels(trayLang(settings.Shared().Lang, systemLang), version, ready, pausedNow())
 		if waiting, b := updates.waitingFor(); waiting && ready != "" {
@@ -582,7 +584,6 @@ func Run(version string, showMain bool, link string) error {
 		pause.SetLabel(l.pause)
 		ver.SetLabel(l.version)
 		restart.SetLabel(l.restart)
-		restartApp.SetLabel(l.restartApp)
 		quit.SetLabel(l.quit)
 		menu.Update()
 		if appQuit != nil {
@@ -594,7 +595,6 @@ func Run(version string, showMain bool, link string) error {
 	updates.onReady = func(v string) {
 		application.InvokeSync(func() {
 			ready = v
-			restart.SetHidden(false)
 			relabel()
 		})
 	}
@@ -1027,7 +1027,7 @@ func (h *host) togglePanelNow() {
 			hideWebview(h.panel)
 			return
 		}
-		_ = h.tray.PositionWindow(h.panel, 6)
+		h.placeByIcon(h.panel)
 		showWebview(h.panel).Focus()
 		h.tellPanelSide()
 		return
@@ -1036,6 +1036,14 @@ func (h *host) togglePanelNow() {
 	if h.panel.IsVisible() {
 		h.tellPanelSide()
 	}
+}
+
+// placeByIcon places the panel by the tray icon. On the Mac, Wails puts
+// the window it places at a pop-up menu's level, over a screenshot tool's
+// (zyh6036 on X), so it goes back to a menu bar extra's (setPanelLevel).
+func (h *host) placeByIcon(w *application.WebviewWindow) {
+	_ = h.tray.PositionWindow(w, 6)
+	setPanelLevel(w)
 }
 
 // tellPanelSide tells the panel, just placed, which of its edges opens the
