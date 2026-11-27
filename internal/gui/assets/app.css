@@ -1654,6 +1654,7 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
 .led-spd.by-prov td.nm { min-width: 112px; }
 .led-spd th.act, .led-spd td.act { width: 1px; padding-left: 8px; }
 .led-spd td.off { color: var(--amber); }
+.led-tools thead th { color: var(--muted); }
 /* always there, quiet until its row is pointed at (skingstyle48487: a
    button shown only on hover went unfound) */
 .led-spd-check { height: 20px; padding: 0 2px; font-size: 11px; color: var(--muted); }
@@ -1973,6 +1974,8 @@ details.cx-part[open] > summary .cx-h { margin-bottom: 2px; }
 .rl-say { display: grid; }
 .rl-say > span { grid-area: 1 / 1; white-space: nowrap; }
 .rl-say > span:not(.on) { visibility: hidden; }
+.reset-days { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--muted); }
+.reset-days input.words.compact-num { width: 52px; text-align: center; }
 .sess-pick span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sess-pick svg { flex: none; opacity: .7; transition: transform .15s var(--ease); }
 .sess-pick:hover { background: var(--pill); }
@@ -3293,6 +3296,12 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .acc .acct-models .acm-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .acc .acct-models .hint { font-size: 11px; color: var(--muted); line-height: 1.4; flex: 1 1 220px; }
 .acc .acct-models .acm-foot .grow { flex: 0 0 0; }
+/* a key's own balance query, folded under its Change key box (keyedit.js) */
+.acc .key-bal-auth { flex-basis: 100%; padding: 2px 0 2px 25px; }
+.editor .acc .key-bal-auth summary { margin-left: 0; }
+.editor .acc .key-bal-auth .inner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 6px; }
+.editor .acc .key-bal-auth input { height: 24px; padding: 0 7px; font-size: 12.5px; width: 150px; min-width: 0; flex: 0 1 150px; }
+.editor .acc .key-bal-auth input[type="password"] { flex-basis: 220px; width: 220px; }
 .acc .n, .acc .rename { flex: 0 1 auto; }
 /* an account's name of the user's own, the account beside it (#1515) */
 .acc .acct-who { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
@@ -3860,6 +3869,11 @@ body:not(.side-nav) #addSheet > .row-head.stuck::before { opacity: 1; box-shadow
 .editor .plugin-option .segs { flex: none; }
 .editor .acct-proxy .who { font-size: 12px; font-weight: 500; color: var(--fg-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .editor .acct-proxies > .hint { margin-top: 0; }
+/* the account each agent uses (nb5p on Discord): the agent, then its account */
+.editor .agent-accts { display: grid; gap: 6px; justify-items: start; min-width: 0; }
+.editor .agent-acct { display: grid; grid-template-columns: minmax(0, 9em) minmax(0, auto); align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.editor .agent-acct .who { font-size: 12px; font-weight: 500; color: var(--fg-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor .agent-acct > .rt-cond { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* a key's own price rate (@tnt12231 on X): its name, then the rate */
 .editor .key-rates { display: grid; gap: 8px; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 .editor .key-rates > .hint { margin-top: 0; }
@@ -4663,6 +4677,8 @@ input.words.remote-key { width: 160px; }
 .prefs .row.rule-editing .val.rule-add { flex-wrap: wrap; row-gap: 6px; }
 .prefs .row.rule-editing .rule-tail { display: flex; align-items: center; gap: 6px; flex: 1 1 240px; min-width: 0; }
 .row.pref .sub.err { color: var(--red); white-space: normal; }
+/* Claude › Advanced: a way out outside what is allowed (wayOutRow) */
+.row.pref .sub.warn { color: var(--amber); }
 .row.pref .sub .pipe-part.err { color: var(--red); }
 /* Download source's way to the docs' Mirrors page, quiet in its line */
 .row.pref .sub .sub-more { padding: 0; color: var(--fg-2); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; cursor: pointer; transition: color .15s ease; }
