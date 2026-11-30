@@ -134,6 +134,11 @@ type Affinity struct {
 	// "strict" (Stays: Strict, kept whatever it is), "lead" (put with the
 	// key or account its session's main conversation is on: withSession).
 	Why string `json:"why"`
+	// Spread is, for a new conversation ("first") a session kept whole put
+	// on the key or account the fewest others are on (leastHeld), how many
+	// were ahead of it: the order's next Spread, passed over for the
+	// conversations they hold, which the Routing page says on their rows.
+	Spread int `json:"spread,omitempty"`
 	// Main is, for a conversation kept strictly on a provider's fallback,
 	// the provider's own key or account that is ready again: it would have
 	// gone back to it ("main") but for Stays: Strict, which the Routing
@@ -420,8 +425,20 @@ func turnOf(from provider.Protocol, body []byte) (turn int, within bool) {
 // owner ("tool results account changed"), a new Claude Code told the
 // whole conversation, the prompt cache rewritten each time.
 func turnIn(req *Request) (turn int, within bool) {
+	turn, within, _ = turnBegun(req)
+	return turn, within
+}
+
+// turnAt is where in a request's messages its user's turn began: the
+// message, and the part of it (a message mergeTurns joined after tool
+// results begins at its opens part).
+type turnAt struct{ msg, part int }
+
+// turnBegun is turnIn, and where the turn the request is in began: the
+// zero turnAt when the user said nothing yet.
+func turnBegun(req *Request) (turn int, within bool, at turnAt) {
 	answered, results := false, false
-	read := func(m Message) {
+	read := func(m Message, here turnAt) {
 		said, result := saysAnything(m), false
 		for _, p := range m.Parts {
 			switch p.Kind {
@@ -443,12 +460,13 @@ func turnIn(req *Request) (turn int, within bool) {
 		case said:
 			turn++
 			within = false
+			at = here
 		case answered:
 			within = turn > 0
 		}
 		answered = false
 	}
-	for _, m := range req.Messages {
+	for n, m := range req.Messages {
 		if m.Role == "assistant" {
 			answered = true
 			results = false
@@ -465,13 +483,13 @@ func turnIn(req *Request) (turn int, within bool) {
 		from := 0
 		for i, p := range m.Parts {
 			if p.opens && i > from {
-				read(Message{Role: m.Role, Parts: m.Parts[from:i]})
+				read(Message{Role: m.Role, Parts: m.Parts[from:i]}, turnAt{n, from})
 				from = i
 			}
 		}
-		read(Message{Role: m.Role, Parts: m.Parts[from:]})
+		read(Message{Role: m.Role, Parts: m.Parts[from:]}, turnAt{n, from})
 	}
-	return turn, within
+	return turn, within, at
 }
 
 // strictKeep is, for a conversation that stays strictly where it is
@@ -903,7 +921,7 @@ func affine(scope, mode string, rotate, spread, inOrder, hoursOver bool, in http
 			// conversation under its agent id)
 			cs, pl = withLead(key, cs, pl)
 		case spread:
-			cs, pl = leastHeld(scope, key, cs, pl, true)
+			cs, pl, a.Spread = leastHeldAt(scope, key, cs, pl, true)
 		}
 	}
 	if !rotate {
@@ -1010,8 +1028,16 @@ const heldFor = 30 * time.Minute
 // lowShare, which Smart puts behind for new conversations — and routing's
 // order is otherwise as it was, its turn marks too.
 func leastHeld(scope, key string, cs []candidate, pl planned, ready bool) ([]candidate, planned) {
+	cs, pl, _ = leastHeldAt(scope, key, cs, pl, ready)
+	return cs, pl
+}
+
+// leastHeldAt is leastHeld, which also says how many were ahead of the
+// one it put first (0 when it moved none): order[1:n+1] after it, the
+// ones a new conversation passed over for the others they are on.
+func leastHeldAt(scope, key string, cs []candidate, pl planned, ready bool) ([]candidate, planned, int) {
 	if len(cs) < 2 || len(pl.order) < len(cs) {
-		return cs, pl
+		return cs, pl, 0
 	}
 	if strings.HasPrefix(scope, provider.GroupPrefix) {
 		if g, ms, ok := provider.FindGroup(scope); ok {
@@ -1022,19 +1048,38 @@ func leastHeld(scope, key string, cs []candidate, pl planned, ready bool) ([]can
 				// a group in the group, or a provider routed its own way:
 				// its own routing orders its models or keys (#576)
 				if len(m.Path) > 1 || ownRouting(m.Provider, g) {
-					return cs, pl
+					return cs, pl, 0
 				}
 			}
 		}
 	}
 	now := time.Now()
+	// in turn spreads over the members, each model its own (#946); a
+	// session kept whole spreads over what is spent: members on one key
+	// or account, drawing on one allowance, are one, and a new
+	// conversation stays on the first of them (Dazzle_sys on X: GPT-6.2
+	// Sol and GPT-6 Luna on one Codex account, a second session went to
+	// Luna)
+	member := func(who, model, effort string) string { return who + "/" + provider.WithMemberEffort(model, effort) }
+	spent := map[string]string{}
+	if ready {
+		for _, c := range cs {
+			spent[c.who()+"/"+c.model] = c.who() + "/" + spendsOn(c)
+		}
+	}
+	seatOf := func(who, model, effort string) string {
+		if s, ok := spent[who+"/"+model]; ok {
+			return s
+		}
+		return member(who, model, effort)
+	}
 	held := map[string]int{}
 	sticks.Lock()
 	defer sticks.Unlock()
 	for _, m := range []map[string]stick{sticks.m, sticks.opening} {
 		for k, st := range m {
 			if strings.HasPrefix(k, scope+"|") && now.Sub(st.at) <= heldFor && !(ready && strings.Contains(k, "|agent:")) {
-				held[st.who+"/"+provider.WithMemberEffort(st.model, st.effort)]++
+				held[seatOf(st.who, st.model, st.effort)]++
 			}
 		}
 	}
@@ -1043,9 +1088,9 @@ func leastHeld(scope, key string, cs []candidate, pl planned, ready bool) ([]can
 		sticks.opening[key] = stick{rest: cs[0].rest, who: cs[0].who(), model: cs[0].model, effort: cs[0].effort, at: now}
 	}()
 	if len(held) == 0 {
-		return cs, pl
+		return cs, pl, 0
 	}
-	seat := func(c candidate) string { return c.who() + "/" + provider.WithMemberEffort(c.model, c.effort) }
+	seat := func(c candidate) string { return seatOf(c.who(), c.model, c.effort) }
 	best := -1
 	for i, c := range cs {
 		if pl.order[i].Rest != nil || pl.order[i].Aside || standsIn(pl.order, i) || lastBehind(pl.order, i) || busyBehind(pl.order, i) || ready && i > 0 && !readyForNew(pl.order, i) {
@@ -1056,7 +1101,7 @@ func leastHeld(scope, key string, cs []candidate, pl planned, ready bool) ([]can
 		}
 	}
 	if best <= 0 {
-		return cs, pl
+		return cs, pl, 0
 	}
 	cs = append(append([]candidate{cs[best]}, cs[:best]...), cs[best+1:]...)
 	pl.order = append(append([]Weighed{pl.order[best]}, pl.order[:best]...), pl.order[best+1:]...)
@@ -1065,7 +1110,22 @@ func leastHeld(scope, key string, cs []candidate, pl planned, ready bool) ([]can
 			pl.order[j].Turn = j == 0
 		}
 	}
-	return cs, pl
+	return cs, pl, best
+}
+
+// spendsOn names the part of its key's or account's allowance a
+// candidate's model draws on: "" for the whole of it, the model's own
+// windows when the account counts the model apart (Opus's own week,
+// Antigravity's per-model quota), and the model itself for a free
+// OpenRouter model, rate limited on its own.
+func spendsOn(c candidate) string {
+	if c.isOpenRouterFree() {
+		return c.model
+	}
+	if c.p.Account == nil {
+		return ""
+	}
+	return allowances(c.p.Account.UsageAgent())[c.p.Account.User].PoolOf(c.model)
 }
 
 // readyForNew says whether order[i], behind order[0], is one routing would
@@ -1227,7 +1287,7 @@ func withSession(scope, key string, named bool, a *Affinity, own stick, had bool
 	if a.Kept && i == 0 || !a.Kept && i == 0 && pl.order[0].Rest != nil {
 		return cs, pl // where it is already
 	}
-	a.Kept, a.Why, a.LeadModel = false, "lead", lead.model
+	a.Kept, a.Why, a.LeadModel, a.Spread = false, "lead", lead.model, 0
 	return cs, pl
 }
 
@@ -1236,7 +1296,7 @@ func withSession(scope, key string, named bool, a *Affinity, own stick, had bool
 // be the hash of how the conversation opens.
 func sessionNamed(in http.Header) bool {
 	for _, h := range sessionHeaders {
-		if strings.TrimSpace(in.Get(h)) != "" {
+		if sessionIn(in, h) != "" {
 			return true
 		}
 	}
@@ -1251,8 +1311,9 @@ func sessionNamed(in http.Header) bool {
 // allowance runs out, as a user picking the mode with several accounts
 // expects (connor_yang on Discord: three sessions on two of three
 // accounts). In order, By weight, Free first, Speed first, Cheapest,
-// Small context first, Manual and a plugin's routing pick for their own
-// reasons, and keep their order; In turn spreads on its own.
+// Free, then cheapest, Small context first, Manual and a plugin's routing
+// pick for their own reasons, and keep their order; In turn spreads on
+// its own.
 func spreadsSessions(mode, routing string) bool {
 	if mode != provider.AffinitySession && mode != provider.AffinityStrict {
 		return false
@@ -1369,8 +1430,9 @@ func unanswered(key string, c candidate) {
 // encrypted_content (zminds #4412) — "Could not decode the compaction
 // blob", which names no item and says nothing of encrypted content,
 // where the #3392 shaping (xaiBody's) never runs because the relay's
-// host isn't api.x.ai.
-var foreignReasoning = lazyre.New(`(?i)invalid_encrypted_content|invalid[ _]encrypted[ _](summary|content)|encrypted[ _]content.{0,80}could not be (verified|decrypted)|could not (decrypt|verify).{0,40}encrypted[ _]content|could not (decode|decrypt).{0,20}compaction[ _]blob`)
+// host isn't api.x.ai. Azure's next resource also says an item was created
+// under a different Azure OpenAI resource; masking may replace Azure with ***.
+var foreignReasoning = lazyre.New(`(?i)invalid_encrypted_content|invalid[ _]encrypted[ _](summary|content)|encrypted[ _]content.{0,80}could not be (verified|decrypted)|could not (decrypt|verify).{0,40}encrypted[ _]content|could not (decode|decrypt).{0,20}compaction[ _]blob|requested[ _]item.{0,80}created[ _]under[ _]a[ _]different[ _](azure|\*\*\*)[ _]openai[ _]resource`)
 
 // refusedSeals remembers, per conversation and the key or account that
 // refused it, what another one sealed: its reasoning, and the sealed copy

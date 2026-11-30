@@ -92,7 +92,7 @@ func inHub(s *Server, id string) bool {
 // entry (direct); the agents are written again at once, so the entry it
 // had the other way goes.
 func ServerHub(name string, direct bool) (*Result, error) {
-	return change(func(l *Library) error {
+	return changeMCP(func(l *Library) error {
 		s := l.server(name)
 		if s == nil {
 			return fmt.Errorf("no server called %s", name)
@@ -114,23 +114,44 @@ func (l *Library) hubServerFor(t *Target) *Server {
 	if k := agent.KeyAt(base); k != gateway.Token {
 		s.Headers = map[string]string{"Authorization": "Bearer " + k}
 	}
+	ss := l.hubServers(t.Agent.ID)
+	s.CallTimeout = hubEntryCall(ss)
 	// Pi connects to a server it doesn't wait for (the hub's, reached by
 	// codemode) while the first prompt is already written, so only a
 	// description gives that prompt its line of what the hub serves
 	// (extensions/mcp, serverSummary): told the router's instructions
 	// alone, a Pi asked about a repository never saw DeepWiki (11-01)
 	if t.MCP != nil && t.MCP.Format == fmtPiNative {
-		ss := l.hubServers(t.Agent.ID)
 		s.about = gateway.HubLine(hubAbouts(ss))
 		for _, a := range ss {
-			if serverKey(a) == artifactsKey {
-				for _, n := range artifactsDirect {
-					s.direct = append(s.direct, gateway.HubToolName(a.Name, n))
-				}
+			for _, n := range ownDirect(a) {
+				s.direct = append(s.direct, gateway.HubToolName(a.Name, n))
 			}
 		}
 	}
 	return s
+}
+
+// hubCallMargin is how much longer than the longest call timeout among
+// the hub's servers an agent is given for a call of the hub: the hub ends
+// the call at the server's own, and the agent is told which server didn't
+// answer rather than reaching its own timeout first.
+const hubCallMargin = 10
+
+// hubEntryCall is the tool timeout of the hub's entry for an agent given
+// ss through it: the longest call timeout among them and hubCallMargin.
+// 0 when none is longer than the hub's own wait (gateway.HubCallWait),
+// which the agent's own timeout is over already: a shorter one would cut
+// the others' calls.
+func hubEntryCall(ss []*Server) int {
+	most := 0
+	for _, s := range ss {
+		most = max(most, s.CallTimeout)
+	}
+	if time.Duration(most)*time.Second <= gateway.HubCallWait() {
+		return 0
+	}
+	return most + hubCallMargin
 }
 
 // HubLink is the link that adds the hub to app, at this computer's
@@ -210,18 +231,14 @@ func (l *Library) sharerWrote(t *Target, name string) bool {
 type theHub struct{}
 
 func (theHub) On() bool {
-	mu.Lock()
-	l, err := load()
-	mu.Unlock()
+	l, err := readSaved()
 	return err == nil && l.MCPHub
 }
 
 // hubServers are the servers the hub gives agent, by name: for "" (the
 // address any other app is given), every server in the library.
 func hubServers(agentID string) []*Server {
-	mu.Lock()
 	l, err := load()
-	mu.Unlock()
 	if err != nil || !l.MCPHub {
 		return nil
 	}
@@ -276,9 +293,7 @@ func (l *Library) givenTo(agentID string) (hub, direct []*Server) {
 // hubGiven are the servers the hub gives agentID (hubServers) and those
 // the agent is given directly beside it (givenTo).
 func hubGiven(agentID string) (hub, direct []*Server) {
-	mu.Lock()
 	l, err := load()
-	mu.Unlock()
 	if err != nil || !l.MCPHub {
 		return nil, nil
 	}
@@ -373,7 +388,7 @@ func (theHub) Tools(ctx context.Context, agentID string) []gateway.HubTool {
 				if json.Unmarshal(t["name"], &name) != nil || name == "" || slices.Contains(s.DisabledTools, name) {
 					continue
 				}
-				lists[i] = append(lists[i], gateway.HubTool{Server: s.Name, Tool: name, Spec: t, Roots: wantsCaller(s)})
+				lists[i] = append(lists[i], gateway.HubTool{Server: s.Name, Tool: name, Spec: t, Roots: wantsCaller(s), Wait: s.callWait()})
 			}
 		}()
 	}
@@ -802,6 +817,18 @@ func (b *backend) call(ctx context.Context, tool string, args json.RawMessage, m
 	if err != nil {
 		return nil, err
 	}
+	if note, progress := gateway.HubNoteOf(ctx); note != nil {
+		// the agent is told what the server says of this call
+		// (mcp_hub_notes.go): asked for progress, under a token of its own
+		n := newCallNotes(note)
+		if progress {
+			if meta == nil {
+				meta = map[string]any{}
+			}
+			meta["progressToken"] = n.token
+		}
+		ctx = withNotes(ctx, n)
+	}
 	params := map[string]any{"name": tool, "arguments": args}
 	if meta != nil {
 		params["_meta"] = meta
@@ -874,6 +901,9 @@ func dialHub(ctx context.Context, s *Server, changed func()) (hubConn, error) {
 		return nil, err
 	}
 	m, err := c.ask(ctx, "initialize", initParams())
+	if v := versionAsked(m, mcpProtocol); err == nil && v != "" {
+		m, err = c.ask(ctx, "initialize", initParamsAt(v))
+	}
 	if err == nil && m.Error != nil {
 		err = healthErr(*initError(m))
 	}
@@ -895,10 +925,13 @@ type waiters struct {
 	mu   sync.Mutex
 	next int
 	wait map[string]chan *rpcMsg
-	gone error
+	// notes are the waiting calls' that are told the server's
+	// notifications about them (mcp_hub_notes.go)
+	notes map[string]*callNotes
+	gone  error
 }
 
-func (w *waiters) open() (int, chan *rpcMsg, error) {
+func (w *waiters) open(n *callNotes) (int, chan *rpcMsg, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.gone != nil {
@@ -910,13 +943,47 @@ func (w *waiters) open() (int, chan *rpcMsg, error) {
 		w.wait = map[string]chan *rpcMsg{}
 	}
 	w.wait[fmt.Sprint(w.next)] = ch
+	if n != nil {
+		if w.notes == nil {
+			w.notes = map[string]*callNotes{}
+		}
+		w.notes[fmt.Sprint(w.next)] = n
+	}
 	return w.next, ch, nil
 }
 
 func (w *waiters) drop(id int) {
 	w.mu.Lock()
 	delete(w.wait, fmt.Sprint(id))
+	delete(w.notes, fmt.Sprint(id))
 	w.mu.Unlock()
+}
+
+// progressOf is the waiting call the server was given tok for.
+func (w *waiters) progressOf(tok string) *callNotes {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, n := range w.notes {
+		if n.token == tok {
+			return n
+		}
+	}
+	return nil
+}
+
+// lone is the notes of the one request waiting, when only one is: a log
+// line on a stream that every reply shares is that request's, and whose
+// it is isn't known while two are waiting.
+func (w *waiters) lone() *callNotes {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.wait) != 1 {
+		return nil
+	}
+	for id := range w.wait {
+		return w.notes[id]
+	}
+	return nil
 }
 
 func (w *waiters) deliver(m *rpcMsg) {
@@ -924,6 +991,7 @@ func (w *waiters) deliver(m *rpcMsg) {
 	w.mu.Lock()
 	ch := w.wait[id]
 	delete(w.wait, id)
+	delete(w.notes, id)
 	w.mu.Unlock()
 	if ch != nil {
 		ch <- m
@@ -942,6 +1010,7 @@ func (w *waiters) end(err error) {
 		close(ch)
 		delete(w.wait, id)
 	}
+	w.notes = nil
 }
 
 func (w *waiters) err() error {
@@ -962,7 +1031,8 @@ type streamConn struct {
 
 // read takes one message off the stream: a reply is its request's, a
 // request of the server's own is answered (ping; nothing else is offered),
-// a note that its tools changed has them listed again.
+// a note that its tools changed has them listed again, and a call's
+// progress or log line goes to the call it is about (mcp_hub_notes.go).
 func (c *streamConn) read(b []byte, changed func()) {
 	var m rpcMsg
 	if json.Unmarshal(b, &m) != nil {
@@ -987,13 +1057,17 @@ func (c *streamConn) read(b []byte, changed func()) {
 		}()
 	case m.Method == "notifications/tools/list_changed":
 		changed()
+	case m.Method == "notifications/progress":
+		c.w.progressOf(progressTokenOf(&m)).take(&m)
+	case m.Method == "notifications/message":
+		c.w.lone().take(&m)
 	case m.Method == "":
 		c.w.deliver(&m)
 	}
 }
 
 func (c *streamConn) ask(ctx context.Context, method string, params any) (*rpcMsg, error) {
-	id, ch, err := c.w.open()
+	id, ch, err := c.w.open(notesOf(ctx))
 	if err != nil {
 		return nil, err
 	}
