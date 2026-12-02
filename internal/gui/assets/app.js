@@ -17189,16 +17189,61 @@ function quotaSpan(lines, range, now) {
 // x1 go along, so the line reaches the box's edges
 function quotaPaths(points, x0, x1, w, h) {
   const X = (t) => ((t - x0) / (x1 - x0)) * w, Y = (v) => h - (to100(v) / 100) * h;
-  let d = "", prev = null;
+  // the readings of each run, in screen coordinates: a break between cycles
+  // starts a new run, so the curve never joins two of them
+  const runs = [];
+  let run = null, prev = null;
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
     const next = points[i + 1];
     if (p.at < x0 && (!next || next.at < x0 || quotaCycleBreak(p, next))) continue;
     if (prev && p.at > x1 && prev.at > x1) break;
-    const brk = !prev || quotaCycleBreak(prev, p);
-    d += (brk ? "M" : "L") + X(p.at).toFixed(1) + " " + Y(p.left).toFixed(1);
-    if (brk && (!points[i + 1] || quotaCycleBreak(p, points[i + 1]))) d += "h0.01"; // a lone point is a dot
+    if (!prev || quotaCycleBreak(prev, p)) runs.push(run = []);
+    run.push({ x: X(p.at), y: Y(p.left) });
     prev = p;
+  }
+  return runs.map(curveThrough).join("");
+}
+// curveThrough draws a run of screen points as one smooth line: a monotone
+// cubic (Fritsch–Carlson), so the curve bends between readings without ever
+// rising above one or dropping below the next — a 30px spark has no room to
+// show a bulge over 100% that no reading ever had. A lone reading stays a
+// dot, two a straight line.
+function curveThrough(pts) {
+  if (!pts.length) return "";
+  if (pts.length === 1) return "M" + pts[0].x.toFixed(1) + " " + pts[0].y.toFixed(1) + "h0.01";
+  // a balance is written down when it changes, so its readings come as long
+  // flats with an upright drop between them: a comb, not a trend. A 1-2-1
+  // average over each reading and its neighbours turns the comb into a
+  // slope; the first and last keep their own value so the line still ends
+  // on what was read. Its cost is honest to state: a top-up shows up half a
+  // step late, and a one-reading dip comes back shallower than it was.
+  const src = pts.length < 3 ? pts : pts.map((p, i) => i === 0 || i === pts.length - 1
+    ? p
+    : { x: p.x, y: (pts[i - 1].y + p.y * 2 + pts[i + 1].y) / 4 });
+  let d = "M" + src[0].x.toFixed(1) + " " + src[0].y.toFixed(1);
+  if (src.length === 2) return d + "L" + src[1].x.toFixed(1) + " " + src[1].y.toFixed(1);
+  const n = src.length, dx = [], slope = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx[i] = src[i + 1].x - src[i].x;
+    slope[i] = dx[i] === 0 ? 0 : (src[i + 1].y - src[i].y) / dx[i];
+  }
+  // the slope at each reading: flat at a turn, else the mean of its two sides
+  const m = new Array(n);
+  m[0] = slope[0];
+  m[n - 1] = slope[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = slope[i - 1] * slope[i] <= 0 ? 0 : (slope[i - 1] + slope[i]) / 2;
+  // cut them where they would overshoot, the span's own slope being the cap
+  for (let i = 0; i < n - 1; i++) {
+    if (slope[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / slope[i], b = m[i + 1] / slope[i], q = a * a + b * b;
+    if (q > 9) { const k = 3 / Math.sqrt(q); m[i] = k * a * slope[i]; m[i + 1] = k * b * slope[i]; }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    const third = dx[i] / 3;
+    d += "C" + (src[i].x + third).toFixed(1) + " " + (src[i].y + m[i] * third).toFixed(1)
+      + " " + (src[i + 1].x - third).toFixed(1) + " " + (src[i + 1].y - m[i + 1] * third).toFixed(1)
+      + " " + src[i + 1].x.toFixed(1) + " " + src[i + 1].y.toFixed(1);
   }
   return d;
 }
@@ -17404,12 +17449,14 @@ function balanceCurve(sub) {
       const end = out && x1 === out ? out : now;
       g.append(sv("line", { x1: X(from), y1: Y(tr.fitStart), x2: X(end), y2: Y(tr.fitStart + slope * (end - from)), class: "qc-even bc-fit" }, { stroke: "var(--c1)" }));
     }
-    let d = "";
+    // the readings as one smooth line (curveThrough), in screen coordinates
+    const run = [];
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i], next = pts[i + 1];
       if (p.at < x0 && next && next.at < x0) continue;
-      d += (d ? "L" : "M") + X(p.at).toFixed(1) + " " + Y(p.v).toFixed(1);
+      run.push({ x: X(p.at), y: Y(p.v) });
     }
+    const d = curveThrough(run);
     if (d) g.append(sv("path", { d, class: "qc-line" }, { stroke: "var(--c1)" }));
     if (x1 > now) g.append(sv("line", { x1: X(now), x2: X(now), y1: 0, y2: H, class: "qc-now" }));
     pace.textContent = out ? t("Runs out {in} at this pace", { in: untilText(Math.max(out, now + 60e3)) }) : "";
@@ -17468,8 +17515,11 @@ function sparkGap(points, start, reset, now, w, h) {
   const Y = (v) => h - (to100(v) / 100) * h;
   const E = (at) => ((at - start) / (reset - start)) * h; // the even burn's y
   const a = pts[0].at, b = pts[pts.length - 1].at;
-  const poly = pts.map((p) => X(p.at).toFixed(1) + "," + Y(p.left).toFixed(1))
-    .concat([X(b).toFixed(1) + "," + E(b).toFixed(1), X(a).toFixed(1) + "," + E(a).toFixed(1)]).join(" ");
+  // the same curve the line is drawn with, so the shading ends where the
+  // line is: the readings' run, then the diagonal back to the start
+  const d = curveThrough(pts.map((p) => ({ x: X(p.at), y: Y(p.left) })))
+    + "L" + X(b).toFixed(1) + " " + E(b).toFixed(1)
+    + "L" + X(a).toFixed(1) + " " + E(a).toFixed(1) + "Z";
   const id = "spark-gap-" + ++sparkClips;
   const box = sv("g", { class: "pq-gap" });
   const defs = sv("defs");
@@ -17480,8 +17530,8 @@ function sparkGap(points, start, reset, now, w, h) {
   below.append(sv("polygon", { points: `0,0 0,${h} ${w},${h}` }));
   defs.append(above, below);
   box.append(defs,
-    sv("polygon", { points: poly, class: "pq-gap-ahead", "clip-path": `url(#${id}-a)` }),
-    sv("polygon", { points: poly, class: "pq-gap-behind", "clip-path": `url(#${id}-b)` }));
+    sv("path", { d, class: "pq-gap-ahead", "clip-path": `url(#${id}-a)` }),
+    sv("path", { d, class: "pq-gap-behind", "clip-path": `url(#${id}-b)` }));
   return box;
 }
 
