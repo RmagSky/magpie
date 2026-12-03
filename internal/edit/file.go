@@ -252,13 +252,13 @@ func writeAtomic(path string, data []byte) (string, bool, error) {
 			cleanup()
 			if werr := writeInPlace(f, data); werr == nil {
 				steady.RemoveStaleTemps(path)
-				return nil
+				return path, true, nil
 			} else {
-				return fmt.Errorf("%w (writing it in place: %w)", err, werr)
+				return path, false, fmt.Errorf("%w (writing it in place: %w)", err, werr)
 			}
 		} else {
 			cleanup()
-			return fmt.Errorf("%w (opening it for writing: %w)", err, oerr)
+			return path, false, fmt.Errorf("%w (opening it for writing: %w)", err, oerr)
 		}
 		cleanup()
 		return path, false, err
