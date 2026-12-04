@@ -25,13 +25,11 @@ import (
 func TestUpdateThatWontStart(t *testing.T) {
 	body := []byte("new magpie")
 	if runtime.GOOS == "windows" {
-		// the install starts the download once before it goes in
-		// (tryStart): a file that isn't a program is refused there, before
-		// the restart this test is about
-		if prog, err := os.Executable(); err == nil {
-			if b, err := os.ReadFile(prog); err == nil {
-				body = b
-			}
+		// Get past the installer's executable check to exercise the failed relaunch.
+		var err error
+		body, err = os.ReadFile(filepath.Join(os.Getenv("SystemRoot"), "System32", "PING.EXE"))
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 	sum := sha256.Sum256(body)
