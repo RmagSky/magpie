@@ -234,11 +234,9 @@ var errNoHead = errors.New("its version range is bun's to resolve")
 // one (#0.5.3, #v1.2.0) stays on that release by choice.
 var versionTag = lazyre.New(`^v?\d+\.\d+\.\d+$`)
 
-// latestTagHead is what a spec pinned to a version tag is measured against:
-// the commit of the repository's highest version tag. Work pushed after a
-// release is not an update — a new release is (a spec pinned to #0.5.3 showed
-// "New commits" for a README edit on the branch, issue on the doubao plugin).
-func latestTagHead(ctx context.Context, repo, remote string) (string, error) {
+// latestRelease is the repository's highest version tag and the commit it
+// names. nil when it has no such tag.
+func latestRelease(ctx context.Context, repo, remote string) (name, sha string, err error) {
 	var names []string
 	if repo != "" {
 		var tags []struct {
@@ -247,10 +245,10 @@ func latestTagHead(ctx context.Context, repo, remote string) (string, error) {
 		u := githubAPI + "/repos/" + repo + "/tags?per_page=100"
 		b, err := fetchJSON(ctx, u, 1<<20)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if err := json.Unmarshal(b, &tags); err != nil {
-			return "", err
+			return "", "", err
 		}
 		for _, t := range tags {
 			names = append(names, t.Name)
@@ -260,11 +258,11 @@ func latestTagHead(ctx context.Context, repo, remote string) (string, error) {
 		cmd.Env = append(dlEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
 		out, err := cmd.Output()
 		if err != nil {
-			return "", fmt.Errorf("git ls-remote %s: %w", remote, err)
+			return "", "", fmt.Errorf("git ls-remote %s: %w", remote, err)
 		}
 		for _, l := range strings.Split(string(out), "\n") {
-			if _, name, ok := strings.Cut(strings.TrimSpace(l), "\t"); ok {
-				names = append(names, strings.TrimPrefix(name, "refs/tags/"))
+			if _, n, ok := strings.Cut(strings.TrimSpace(l), "\t"); ok {
+				names = append(names, strings.TrimPrefix(n, "refs/tags/"))
 			}
 		}
 	}
@@ -278,12 +276,14 @@ func latestTagHead(ctx context.Context, repo, remote string) (string, error) {
 		}
 	}
 	if best == "" {
-		return "", nil
+		return "", "", nil
 	}
 	if repo != "" {
-		return githubHead(ctx, repo, best)
+		sha, err = githubHead(ctx, repo, best)
+	} else {
+		sha, err = lsRemote(ctx, remote, best)
 	}
-	return lsRemote(ctx, remote, best)
+	return best, sha, err
 }
 
 // semverAfter is whether tag a is a later release than b: the numbers, in
@@ -329,10 +329,17 @@ var remoteHead = func(ctx context.Context, spec string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	// pinned to a release: the page asks whether a later release exists, not
-	// whether the branch has moved on since that one
+	// pinned to a release: a later release is the update, not work pushed to
+	// the branch since. Bun records an annotated tag's own sha rather than
+	// the commit under it, so the two never match by comparison; when the
+	// pinned tag is the latest there is nothing to install.
 	if versionTag.MatchString(ref) {
-		if sha, err := latestTagHead(ctx, gh, remote); err == nil && sha != "" {
+		if name, sha, err := latestRelease(ctx, gh, remote); err == nil && name != "" {
+			if !semverAfter(name, ref) {
+				if have := GitCommit(spec); have != "" {
+					return have, nil
+				}
+			}
 			return sha, nil
 		}
 	}
