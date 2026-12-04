@@ -230,6 +230,93 @@ func gitSource(spec string) (gh, remote, ref string) {
 // errNoHead is a ref no commit can be named for, now: a semver range.
 var errNoHead = errors.New("its version range is bun's to resolve")
 
+// versionTag names a ref that is a release, not a branch: a spec pinned to
+// one (#0.5.3, #v1.2.0) stays on that release by choice.
+var versionTag = lazyre.New(`^v?\d+\.\d+\.\d+$`)
+
+// latestTagHead is what a spec pinned to a version tag is measured against:
+// the commit of the repository's highest version tag. Work pushed after a
+// release is not an update — a new release is (a spec pinned to #0.5.3 showed
+// "New commits" for a README edit on the branch, issue on the doubao plugin).
+func latestTagHead(ctx context.Context, repo, remote string) (string, error) {
+	var names []string
+	if repo != "" {
+		var tags []struct {
+			Name string `json:"name"`
+		}
+		u := githubAPI + "/repos/" + repo + "/tags?per_page=100"
+		b, err := fetchJSON(ctx, u, 1<<20)
+		if err != nil {
+			return "", err
+		}
+		if err := json.Unmarshal(b, &tags); err != nil {
+			return "", err
+		}
+		for _, t := range tags {
+			names = append(names, t.Name)
+		}
+	} else {
+		cmd := command(ctx, "git", "ls-remote", "--tags", "--refs", remote)
+		cmd.Env = append(dlEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+		out, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("git ls-remote %s: %w", remote, err)
+		}
+		for _, l := range strings.Split(string(out), "\n") {
+			if _, name, ok := strings.Cut(strings.TrimSpace(l), "\t"); ok {
+				names = append(names, strings.TrimPrefix(name, "refs/tags/"))
+			}
+		}
+	}
+	best := ""
+	for _, n := range names {
+		if !versionTag.MatchString(n) {
+			continue
+		}
+		if best == "" || semverAfter(n, best) {
+			best = n
+		}
+	}
+	if best == "" {
+		return "", nil
+	}
+	if repo != "" {
+		return githubHead(ctx, repo, best)
+	}
+	return lsRemote(ctx, remote, best)
+}
+
+// semverAfter is whether tag a is a later release than b: the numbers, in
+// order; v-prefixed or not, they compare alike.
+func semverAfter(a, b string) bool {
+	pa, pb := semverNumbers(a), semverNumbers(b)
+	for i := 0; i < 3; i++ {
+		if pa[i] != pb[i] {
+			return pa[i] > pb[i]
+		}
+	}
+	return false
+}
+
+func semverNumbers(v string) [3]int {
+	v = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(v)), "v")
+	var n [3]int
+	parts := strings.SplitN(v, ".", 3)
+	for i := 0; i < len(parts) && i < 3; i++ {
+		digits := parts[i]
+		if j := strings.IndexAny(digits, "-+"); j >= 0 {
+			digits = digits[:j]
+		}
+		for _, c := range digits {
+			if c < '0' || c > '9' {
+				break
+			}
+			n[i] = n[i]*10 + int(c-'0')
+		}
+	}
+	return n
+}
+
 // remoteHead is the commit the git spec's branch or tag is at now; a spec
 // pinned to a commit is that commit, asked of nobody. Tests stub it.
 var remoteHead = func(ctx context.Context, spec string) (string, error) {
@@ -242,6 +329,13 @@ var remoteHead = func(ctx context.Context, spec string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	// pinned to a release: the page asks whether a later release exists, not
+	// whether the branch has moved on since that one
+	if versionTag.MatchString(ref) {
+		if sha, err := latestTagHead(ctx, gh, remote); err == nil && sha != "" {
+			return sha, nil
+		}
+	}
 	if gh != "" {
 		return githubHead(ctx, gh, ref)
 	}
