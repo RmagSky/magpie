@@ -408,7 +408,7 @@ type Settings struct {
 	// (gateway/request_text.go). The request archive is apart from it.
 	HideRequestText bool `json:"hideRequestText,omitempty"`
 	// RequestArchive keeps each call the gateway serves — its headers and
-	// bodies both ways, secrets taken out — in the S3 bucket sync keeps
+	// bodies both ways, secrets taken out — in the S3 bucket (or Azure Blob container) sync keeps
 	// its backup in (gateway/archive.go), for looking into a request later.
 	RequestArchive bool `json:"requestArchive,omitempty"`
 	// RequestArchiveMaxMB is how much of each body the archive keeps, in
@@ -846,6 +846,13 @@ type Settings struct {
 	// for SearchCountDefault. A web_search call that names a count (the
 	// web-search MCP server's) is answered with that.
 	SearchCount int `json:"searchCount,omitempty"`
+	// PageReader is what reads a page for web_fetch and the chat page's
+	// read_url (iwinux on Discord): "" for magpie's own fetch, or the
+	// vendor id of a search API a plugin gives that reads pages too
+	// (provider.SearchVendor.Reads). That API is asked first, with its
+	// keys, and magpie's own fetch reads the page when it fails; a page
+	// at a private address never goes to it (gateway.readPage).
+	PageReader string `json:"pageReader,omitempty"`
 	// TrayUsages are the subscriptions and plans whose windows are shown
 	// beside the tray icon, in the order shown, each by its provider and
 	// account ("claude|a@b.c"); none when empty.
@@ -1504,6 +1511,14 @@ type Settings struct {
 	// for it (kdajenks on X). Absent is the usual speed
 	// (provider.ModelTier).
 	ModelTiers map[string]string `json:"modelTiers,omitempty"`
+	// ModelEffortDeciders are the decision models the user had pick one
+	// model's reasoning for each turn, by "<provider id>/<model id>": a
+	// model ("provider/model", Jev) or a routing group ("group/<id>"),
+	// asked as a routing group whose effort is picked per turn asks its
+	// classifier, while the model stays the one the agent asked for
+	// (GoldenLoaf12h on X). Absent is the agent's effort
+	// (provider.ModelEffortBy).
+	ModelEffortDeciders map[string]string `json:"modelEffortDeciders,omitempty"`
 	// ModelFastOffered are the models the user said serve Fast (service
 	// tier "priority"), by "<provider id>/<model id>", though their
 	// vendor's list offers no tier (#8107): Codex is offered Fast on them

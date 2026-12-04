@@ -182,6 +182,7 @@ const (
 var cliForRoute = map[string]string{
 	"GET /api/claude/screens":              "magpie claude-code screen",
 	"GET /api/agent-models/{id}":           "magpie models",
+	"POST /api/agents/uninstall/{id}":      "magpie agents uninstall",
 	"GET /api/settings":                    "magpie settings list",
 	"POST /api/settings":                   "magpie settings set",
 	"POST /api/settings/account-discovery": "magpie accounts discovery",
@@ -215,6 +216,7 @@ var cliForRoute = map[string]string{
 	"POST /api/settings/https/ca":          "magpie https ca",
 	"POST /api/settings/https/import":      "magpie https import",
 	"POST /api/settings/https/remove":      "magpie https remove",
+	"POST /api/settings/https/trust":       "magpie https trust",
 	"POST /api/settings/mtls":              "magpie mtls on",
 	"POST /api/settings/mtls/issue":        "magpie mtls issue",
 	"POST /api/settings/mtls/revoke":       "magpie mtls revoke",
@@ -341,6 +343,7 @@ var notYet = map[string]string{
 	"POST /api/settings/login":                   S2, // api.go
 	"POST /api/settings/minimax-checkin":         S2, // api.go
 	"POST /api/settings/panel-shortcut":          W,  // api.go
+	"POST /api/settings/page-reader":             S2, // api.go
 	"POST /api/settings/plain-names":             S2, // api.go
 	"POST /api/settings/plugin-checkin":          S2, // api.go
 	"POST /api/settings/plugin-option":           S2, // api.go

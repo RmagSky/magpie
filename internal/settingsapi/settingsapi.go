@@ -397,13 +397,14 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.DisabledModels = cur.DisabledModels             // set on their own (disabled-models, #1867)
 	in.AgentTelemetryOff = cur.AgentTelemetryOff       // set on its own (agent-telemetry), which writes the agents' files
 	// the request archive on this computer: the archive's switch while no
-	// S3 bucket, and its size in settings.json only
+	// S3 bucket or Azure Blob container, and its size in settings.json only
 	in.RequestArchiveLocal, in.RequestArchiveLocalMB = cur.RequestArchiveLocal, cur.RequestArchiveLocalMB
 	// used or left is the Usage page's toggle as much as Settings', set on its own
 	in.QuotaLeft = cur.QuotaLeft
 	in.QuotaReads = cur.QuotaReads           // set on its own (quota-reads)
 	in.SearchAll = cur.SearchAll             // set on its own (search-all)
 	in.SearchCount = cur.SearchCount         // and so is this (search-count)
+	in.PageReader = cur.PageReader           // and this (page-reader)
 	in.UsageOrder = cur.UsageOrder           // the Usage page's, dragged there
 	in.PluginPageOrder = cur.PluginPageOrder // the sidebar plugin pages, dragged there
 	// and what the tray panel's Allowances tab leaves out, set there
