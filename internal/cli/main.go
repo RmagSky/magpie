@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/yetone/magpie/internal/agent"
+	"github.com/yetone/magpie/internal/androiddns"
 	"github.com/yetone/magpie/internal/appdir"
 	"github.com/yetone/magpie/internal/applog"
 	"github.com/yetone/magpie/internal/backup"
@@ -98,7 +99,7 @@ const usage = `magpie — one place to pick every agent's model
 
   magpie providers                list your providers: host, key, models, who uses them
   magpie presets                  the vendors magpie knows: add one with just a key
-  magpie provider add <preset> <key>   e.g. magpie provider add deepseek sk-…
+  magpie provider add <preset> <key|-> e.g. magpie provider add deepseek sk-…
   magpie provider add <name> k=v…      a custom vendor (magpie provider for the fields)
   magpie provider key|models|test|rm <id>
   magpie provider fallback <id> <provider/model>…   use these when it's out of quota or down
@@ -110,7 +111,7 @@ const usage = `magpie — one place to pick every agent's model
   magpie visible [<agent> <family|provider|group>,… | all | --only-picked | --show-new | --provider-picks]
                                   which models an agent is shown: families (magpie provider/group set <id> family=…),
                                   or only the models ticked for it, a new one off until it is ticked
-  magpie search [add <api> <key>|rm <api>]   Tavily, Brave, Exa, Firecrawl, You.com, DeepSeek, Ollama, Doubao Search (Volcengine), Yuanbao Search (Tencent Cloud), TinyFish, Jina or SearXNG for web search when no provider can search
+  magpie search [add <api> <key>|rm <api>]   Tavily, Brave, Exa, Firecrawl, You.com, DeepSeek, Ollama, Doubao Search (Volcengine), Yuanbao Search (Tencent Cloud), TinyFish, Jina, Context.dev or SearXNG for web search when no provider can search
   magpie groups                   routing groups: several models agents pick as one, group/<id>
   magpie group add <name> models=<m1>,<m2> [routing=smart|order|rotate|usage|pace|weight|free|fast|cheap|drain|pace-drain|expiring|free-cheap|fit] [stays=auto|session|turn|off]
   magpie group <id> | set <id> k=v… | rm <id>   show, change or remove one (magpie group help for more)
@@ -242,6 +243,10 @@ var (
 // Main runs magpie with os.Args, at the version the build was stamped with.
 func Main(v string) {
 	version = v
+	// before anything looks a name up: on Android, Go's resolver finds no
+	// resolv.conf and asks this machine's port 53, where nothing answers
+	// (#2872)
+	androiddns.Install()
 	if coderun.Helping() {
 		// internal: a run_code script, in a process of its own; it reads
 		// and writes no file of magpie's
@@ -376,6 +381,11 @@ var startUp = func() {
 	if _, err := provider.FoldCopies(); err != nil {
 		fmt.Fprintf(os.Stderr, "magpie: providers.json: %v\n", err)
 	}
+	// what was picked by a provider's id before it was renamed or folded
+	// names it by the one it has now (#8934)
+	if err := provider.HealRenamed(); err != nil {
+		fmt.Fprintf(os.Stderr, "magpie: renamed providers: %v\n", err)
+	}
 	// the providers and settings read once for every agent's fields, which
 	// the moves below look at (a write among them reads them again)
 	release := provider.Hold()
@@ -438,6 +448,12 @@ func run(args []string) error {
 	if helpAsked(args) {
 		fmt.Println(strings.TrimRight(helpFor(args), "\n"))
 		return nil
+	}
+	// nor is a flag no command takes ever read as a name, a key or a
+	// model: `magpie gateway-key add --readonly` made a full-access key
+	// named "--readonly" (#8932)
+	if f := strayFlag(args); f != "" {
+		return fmt.Errorf("unknown flag %s: nothing was changed\n\n%s", f, strings.TrimRight(helpFor(args), "\n"))
 	}
 	// nor is anything for the version or the notices: startUp read the
 	// providers, which started a plugin host beside the running gateway's
@@ -633,6 +649,10 @@ func run(args []string) error {
 	// and Claude Science's daemon, which a restart of the computer ends,
 	// started on the gateway again while it is connected
 	gateway.WhileServing = append(gateway.WhileServing, agent.KeepClaudeScience)
+	// and Claude Magpie.app made again when an older magpie made it: it
+	// ran Desktop from the user's Claude.app, which then wouldn't open
+	// beside it (baranwang on X)
+	gateway.WhileServing = append(gateway.WhileServing, agent.KeepClaudeMagpieCurrent)
 	// and every agent's own telemetry off while Settings › Privacy says so,
 	// an agent found since too
 	gateway.WhileServing = append(gateway.WhileServing, agent.KeepTelemetryAllOff)
@@ -936,6 +956,15 @@ func set(a *agent.Agent, key, value string) error {
 			fmt.Println(muted.Render("  ↻ " + n))
 		}
 	}
+	// Paseo connected while its Claude Code isn't: its menu's models
+	// answer /login (agent.MenuNotOn, BoYanZh on Discord)
+	if id := agent.MenuOfHere(a); id != "" {
+		if b, err := agent.Find(id); err == nil {
+			if said := agent.MenuNotOnSaid(a, []*agent.Agent{b}); said != "" {
+				fmt.Println(muted.Render("  " + said + " (magpie " + id + " <model> connects it)"))
+			}
+		}
+	}
 	saidLinked(linked)
 	return nil
 }
@@ -1121,6 +1150,11 @@ func list(agents []*agent.Agent, detectedOnly bool, dimFrom int) error {
 			if said == "" {
 				said = a.ThroughSaid()
 			}
+			// Paseo's Claude Code not on magpie: its menu's models answer
+			// /login (agent.MenuNotOn, BoYanZh on Discord)
+			if said == "" {
+				said = agent.MenuNotOnSaid(a, agents)
+			}
 			if said != "" {
 				r.vals += label.Render("  ·  " + said)
 			}
@@ -1177,7 +1211,7 @@ func profiles(args []string) error {
 		}
 		return nil
 	case "save":
-		if len(args) < 2 {
+		if len(args) != 2 || strings.HasPrefix(args[1], "-") {
 			return fmt.Errorf("usage: magpie save <name>")
 		}
 		p, err := profile.Snapshot()

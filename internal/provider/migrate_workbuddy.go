@@ -16,7 +16,7 @@ func init() {
 	for _, w := range []*wbSite{wbCN, wbAI} {
 		movers[w.id] = &mover{
 			pkg:    "@magpie-community/opencode-workbuddy-auth",
-			min:    "0.2.50", // 0.2.50: a switch on the China build (off by default, for accounts used only through this magpie) counts deepseek-v4.1-flash's daily window from the ledger against the measured 2e8 and routes on it, so the account's cap stops the model before WorkBuddy refuses it (plugins#1806, zane668); off, the card is 0.2.49's, WorkBuddy's refusal only; the reasons for earlier mins are in this line's git history
+			min:    "0.2.56", // 0.2.56: auth.same says one uid and one enterprise is one account, so a sign-in again to an account WorkBuddy now names by its nickname renews its row by phone instead of adding it again as "31" (Yanzhongixuy on X); the reasons for earlier mins are in this line's git history
 			agents: []string{w.id},
 			out: func() ([]Moving, error) {
 				var out []Moving

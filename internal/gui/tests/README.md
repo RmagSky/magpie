@@ -1,5 +1,28 @@
 # Dropdown browser regression
 
+`usage-range-pins.test.cjs` checks that the Usage page's Custom spans can be
+tabs (iXerol on X: why are This month and Last month only presets under
+Custom?). The pin at the end of the Custom menu's spans, or a right-click
+on the strip, opens the app's menu of spans to show as tabs; a ticked span
+sits before All, is kept in localStorage, and asks for its days when the
+page reads them: with the clock on the month's last day at 23:50, a
+refresh after midnight asks for the new month, and the page opened again
+days later asks for that month so far. With none ticked the strip is as
+before. In all five languages at 1100px and 390px on Chromium and WebKit,
+with the browser in the run's own zone (run it under a few `TZ`s);
+`MAGPIE_ASSETS` selects older assets to see it fail, `BROWSER`, `LANGS` and
+`WIDTHS` narrow a run, and `ARTIFACT_DIR` keeps a screenshot of each.
+
+`group-context-off.test.cjs` checks that a routing group's Context window
+hint counts the models the gateway sends to (GokoShiki on Discord): with
+its 128K member switched off and 256K the smallest one on it says 256,000,
+switching the member back on says 128,000, a Manual group counts its pick
+alone, and a group inside another counts every model it reaches (its
+`windows`), not the one length it is told. A nested group's chips say
+whether its window is its smallest or largest model's. In all five
+languages at 1100px and 400px on Chromium and WebKit; `MAGPIE_ASSETS`
+selects older assets to see it fail.
+
 `provider-model-context.test.cjs` checks the provider editor's exact context
 counts in model tooltips, including 128K, 200K, 256K, 300K, 960K and 1M,
 in all five languages at 1100px and 420px on Chromium and WebKit (#6635).
@@ -864,6 +887,15 @@ and a tooltip saying what a group is; its click opens an empty group's
 editor, brings it into view and focuses its name, and a draft is replaced
 only after Discard. No left-border accent.
 
+`group-toolbar-dock.test.cjs` checks that the Routing groups page's toolbar
+buttons follow the reader down (chen on Discord): beside the sidebar,
+scrolled out of sight, they show in the title bar between the page's name
+and its icons, and Hide plans, Select (its Remove and Done held in sight)
+and Smart create (the page goes up to its box) work from there; a narrow
+window holds the toolbar at the top. In all five languages at 1100px and
+420px, reduced motion too, on Chromium and WebKit; `MAGPIE_ASSETS` selects
+older assets to see it fail, `ARTIFACT_DIR` keeps screenshots.
+
 `routing-groups-page.test.cjs` checks that routing groups have a page of
 their own, after Routing in the sidebar: its toolbar holds the filter, how
 many groups there are and how many are on, Import, Select and New group as
@@ -930,7 +962,8 @@ the row at 900px and 560px. English and Chinese, Chromium and WebKit.
 its Details (KillTry27355 on X): it reads "As in Settings · Off" while every
 agent's is Off, On posts `settings/agent-suffix` with `{agent, mode: "on"}`
 and then reads On, Model IDs as names posts `mode: "id"` and reads so
-(#8645), the first item posts `mode: ""` back, an agent whose list
+(#8645), Provider before model names posts `mode: "first"` and reads so
+(Sinian__ on X), the first item posts `mode: ""` back, an agent whose list
 takes no names of magpie's (noNames) has no such row, and the page doesn't
 scroll sideways at 1180px and 390px. Every language, Chromium and WebKit.
 
@@ -941,6 +974,15 @@ model names" lit, Off posts the mode that row had (`own`), a pick in that row
 turns it off, the fold stays open through the redraw and opens by itself when
 it is saved on, no click scrolls the page, and the row fits at 900px and
 560px. Every language, Chromium and WebKit.
+
+`provider-first.test.cjs` checks Settings › General › Advanced › "Provider
+before model names" (供应商写在模型名前, Sinian__ on X) the same way: On
+posts `mode: "first"` and lights no way of "Provider in model names" and
+not Model IDs as names, Off posts the mode that row had, it and Model IDs
+as names turn each other off, a pick in "Provider in model names" turns it
+off, the fold opens by itself when it is saved on, no click scrolls the
+page, and the row fits at 900px and 560px. Every language, Chromium and
+WebKit.
 
 `model-same-name-tell.test.cjs` checks that models named alike say what
 tells them apart (sunset on Discord) in a model picker and on the Routing
@@ -1047,6 +1089,25 @@ over them; the allowances' tab named Allowances. A click, with the panel
 scrolled, asks for the window's Routing page on that request and moves
 nothing; the window opened so has that request picked. In English and
 Chinese.
+
+`panel-routing-left.test.cjs` checks that the tray panel's Routing stage
+starts every agent at its inner left edge, as the window's Routing page
+does, with each agent's wire starting where its node ends (Will on
+Discord: in a 440px panel Codex began 78px and Claude Code 42px in). With
+panel-routing.test.cjs's requests at 380, 440 and 520px; the window's
+agent is still 2px from its stage's edge. Chromium and WebKit, in every
+language; `MAGPIE_ASSETS` selects older assets to see it fail.
+
+`panel-routing-balance.test.cjs` checks that the tray panel's Routing
+stage gives its agents a column as wide as its widest agent, with magpie
+one gap past it as the providers are one gap past magpie (Will on Discord:
+with Codex and Memory the agents' wires were about three times the
+providers', and "Remote Magpie (Mac mini)" was cut at its bracket at
+440px). The providers get the rest; a provider's name, with its computer's,
+is kept whole at 440px and wider, and narrower it is cut only once its
+account is gone. At 380, 440 and 520px; the window's Routing stage at 1100
+and 420px is as before. Chromium and WebKit, in every language; `MEASURE`
+prints the numbers, `MAGPIE_ASSETS` selects older assets to see it fail.
 
 `panel-routing-pick.test.cjs` switches a Manual routing group's model from
 the tray panel's Routing tab (#2489): only a Manual group of two or more
@@ -1456,6 +1517,15 @@ every long name is shown whole, each card's bars start at one place and are
 at least 5em, at 420 wide the long names are shortened while no bar is under
 5em and nothing runs past its card, and wide again the names are whole; in
 Chromium and WebKit, English and Chinese.
+
+`usage-tab-scope.test.cjs` checks that each Usage tab says at its top what
+it counts (Langanpaibian on X took the tabs' different totals for a bug):
+the Overview's line has a way to Requests › not through magpie, which opens
+that cell lent, so the Requests are whole again once left; the Sessions say
+it over their figures and no longer in the foot; an empty Overview says it
+once. In all five languages at 1180px and 420px on Chromium and WebKit;
+`MAGPIE_ASSETS` selects older assets to see it fail, `LANGS` and `WIDTHS`
+narrow a run, and `ARTIFACT_DIR` keeps a screenshot of each tab.
 
 `usage-cards-steady.test.cjs` opens Usage › Overview with eight allowance
 cards, most still being read (`X-Magpie-Reading`), wheels down and back up
@@ -2212,6 +2282,15 @@ may ban the account, as Command Code's does, and asks nothing of the backend
 until "Sign in anyway"; the click moves nothing, no left-border accent.
 English and Chinese, Chromium and WebKit.
 
+`signin-proxy-first.test.cjs` checks Claude's Add another account asks
+where, with the proxy and its Test, before anything starts (YaCo on
+Discord): a proxy picked or typed there is kept and nothing is posted, Test
+sends `{choice}` to `/api/proxies/test` and says what it found, a dead
+proxy's line says the sign-in won't go direct in its place, and Sign in on
+this computer then starts once through the picked proxy. Every language,
+Chromium and WebKit, 900 and 380 wide; `MAGPIE_ASSETS` selects older assets
+to see it fail.
+
 `claude-usage-asked.test.cjs` checks a Claude account's usage is only asked
 for when the reader opens Usage or presses Refresh (the header's, the only
 one since #486): opening the page and Refresh load `usage/quotas?asked=1`, the timed reload and the window coming
@@ -2522,7 +2601,11 @@ its readings as a line, the least-squares line since the last top-up dashed
 on to zero, "Runs out in 3d at this pace" and the spend a day, a click (or
 Enter) enlarging the plot and another taking it back without moving the
 page, no curve for a key of one reading, and the allowances' Off taking it
-away, in Chinese and English, light and dark.
+away, in Chinese and English, light and dark. A balance read at zero or
+below (nb5p on Discord: ¥-0.03 said to run out in 2 days) says "Used up"
+with its spend a day and no dashes past now, even with a runsOut sent, in
+all five languages at 900px and 380px; `MAGPIE_ASSETS` selects older
+assets to see it fail.
 
 `segs-contrast.test.cjs` reads every Off / On control on Settings › Privacy
 (big_yooooo on X: in the dark theme the chosen side couldn't be told from
@@ -3309,4 +3392,18 @@ panel and the Usage page's request, in all five languages at 1100px and
 
 ```sh
 node --test internal/gui/tests/routing-fwd-client.test.cjs
+```
+
+`routing-card-rows.test.cjs` draws chen's routing group on the stage
+(Opencode's one account, Command Code's three, WorkBuddy's four on credits,
+WorkBuddy AI's four) and checks every member is the same card: its name and
+one figure on the first line, the bar, its other windows, and a third line
+only on the card the latest request was picked for, which keeps it while
+idle and loses it when the next request goes elsewhere. No card says a
+window, a figure or a reset twice. All five languages at 1600px and 420px
+on Chromium and WebKit; the API is faked, `MAGPIE_ASSETS` selects older
+assets to see it fail, and `ARTIFACT_DIR` keeps screenshots.
+
+```sh
+node --test internal/gui/tests/routing-card-rows.test.cjs
 ```
