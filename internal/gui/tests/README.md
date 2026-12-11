@@ -40,6 +40,14 @@ and side-by-side layouts still reach and stay at their foot (#1249), in
 all five languages on Chromium and WebKit. `MAGPIE_ASSETS` selects older
 assets to see the regression fail; `BROWSER`, `LANGS` and `WIDTHS` narrow a run.
 
+`routing-accounts-wide.test.cjs` checks that Routing's "Accounts and keys"
+is not forced into a narrow side column on a wide window (#9175): the
+accounts take a third of a wide page, the requests keep their one-line
+width and the model that answered whole, no metric is cut, and a narrower
+window still puts the accounts under the requests across the page's width.
+In English and Chinese on Chromium and WebKit; `MAGPIE_ASSETS` selects
+older assets to see the regression fail, `BROWSER` and `LANGS` narrow a run.
+
 `usage-range-pins.test.cjs` checks that the Usage page's Custom spans can be
 tabs (iXerol on X: why are This month and Last month only presets under
 Custom?). The pin at the end of the Custom menu's spans, or a right-click
@@ -1149,6 +1157,16 @@ panel-routing.test.cjs's requests at 380, 440 and 520px; the window's
 agent is still 2px from its stage's edge. Chromium and WebKit, in every
 language; `MAGPIE_ASSETS` selects older assets to see it fail.
 
+`panel-routing-hover.test.cjs` checks that the tray panel's Routing tab
+holds still under the pointer while a request is under way (windy on
+Discord: hovering the requests flickered). The trace answers every 120ms
+with the request's numbers moved, and then answered: the row under a still
+pointer, the list, the stage's places, the head and Open Routing stay the
+same nodes, the row stays hovered in every frame, and once answered that
+row says where it went and a click opens it. Chromium and WebKit, in
+English and Chinese; `MAGPIE_ASSETS` selects older assets to see it fail,
+`BROWSER` and `LANGS` narrow a run.
+
 `panel-routing-balance.test.cjs` checks that the tray panel's Routing
 stage gives its agents a column as wide as its widest agent, with magpie
 one gap past it as the providers are one gap past magpie (Will on Discord:
@@ -1450,10 +1468,12 @@ login/forget once per account and the line goes; in English and Chinese.
 `codex-signout.test.cjs` opens Codex with one account (mamba on Discord: it
 couldn't be removed while Codex was signed in to it): its row has Sign out,
 asked in the app's own dialog; Cancel and Escape post nothing and go back to
-the editor, Sign out posts login/forget and says so. With another account
-saved the one in use has no Sign out but Remove, which posts login/forget
-(vincentzhang1_55530 on Discord: magpie signs Codex in to another account
-first), and a signed_in refusal is said in the reader's language. Claude Code
+the editor, Sign out posts login/forget and says so. The account's allowance
+read, held till the question is up and then answered, leaves the question up
+(#3943), and one Escape goes back to the editor with the allowance drawn in.
+With another account saved the one in use has no Sign out but Remove, which
+posts login/forget (vincentzhang1_55530 on Discord: magpie signs Codex in to
+another account first), and a signed_in refusal is said in the reader's language. Claude Code
 signed in to one of two accounts has Remove too (StringKe, #4532); signed in to
 its only account it can be signed in to (the other a setup token) it has neither
 Remove nor Sign out and says why in zh, zh-TW, ja and de, and a signed_in_only
