@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"io"
 	"net/http"
 	"os"
@@ -21,24 +20,46 @@ const callBodyLimit = 256 << 10
 // export wants uncut (#538).
 const wholeBodyLimit = -1
 
+// capturedBody is a reply's first callBodyLimit bytes. It is only ever
+// appended to, so the bytes text has given are never written again and
+// text shares them; a bytes.Buffer grew past the limit (to twice its last
+// size) and was copied again into the string, ~950 KiB an attempt for a
+// reply of 256 KiB or more (BenchmarkScratchLongStream).
 type capturedBody struct {
-	buf       bytes.Buffer
+	buf       []byte
 	truncated bool
 }
 
 func (c *capturedBody) add(p []byte) {
-	if c.buf.Len() >= callBodyLimit {
+	if len(c.buf) >= callBodyLimit {
 		c.truncated = c.truncated || len(p) > 0
 		return
 	}
-	n := min(len(p), callBodyLimit-c.buf.Len())
-	_, _ = c.buf.Write(p[:n])
+	n := min(len(p), callBodyLimit-len(c.buf))
+	if len(c.buf)+n > cap(c.buf) {
+		// doubled, from a page, never past the limit
+		nb := make([]byte, len(c.buf), min(max(2*cap(c.buf), len(c.buf)+n, 4<<10), callBodyLimit))
+		copy(nb, c.buf)
+		c.buf = nb
+	}
+	c.buf = append(c.buf, p[:n]...)
 	if n < len(p) {
 		c.truncated = true
 	}
 }
 
-func (c *capturedBody) text() string { return c.buf.String() }
+// bytes is what was captured, to read only.
+func (c *capturedBody) bytes() []byte { return c.buf }
+
+// text is what was captured, sharing its bytes unless far more room is
+// behind them than they use, which a string kept in Recent calls would
+// keep too.
+func (c *capturedBody) text() string {
+	if cap(c.buf)-len(c.buf) > len(c.buf)/8 {
+		return string(c.buf)
+	}
+	return unsafe.String(unsafe.SliceData(c.buf), len(c.buf))
+}
 
 // captureRequestBody is a request's first callBodyLimit bytes, copied once:
 // through a capturedBody it was copied into a buffer and then again into
@@ -58,6 +79,57 @@ func keptRequestBody(p []byte) (string, bool) {
 		return captureRequestBody(p)
 	}
 	return unsafe.String(unsafe.SliceData(p), len(p)), false
+}
+
+// keptRequestBody is the package's keptRequestBody, sharing a cut body's
+// first callBodyLimit bytes with a call in the Recent-calls ring that
+// began the same way. A conversation's next request repeats the one
+// before with a turn added (maskrec's blocks), so once its body passed
+// 256 KiB every call of it kept the same 256 KiB anew: the ring held up
+// to 40 copies of one conversation's start, 10 MiB of an idle heap.
+func (s *Server) keptRequestBody(p []byte) (string, bool) {
+	if len(p) <= callBodyLimit {
+		return keptRequestBody(p)
+	}
+	if same, ok := s.recentHead(p[:callBodyLimit]); ok {
+		return same, true
+	}
+	return captureRequestBody(p)
+}
+
+// recentHead is a cut request body in the ring equal to head, each kept
+// string compared once: calls that share one hold the same bytes.
+func (s *Server) recentHead(head []byte) (string, bool) {
+	var kept [recentMost]string
+	n := 0
+	s.mu.Lock()
+	for i := len(s.recent) - 1; i >= 0 && n < len(kept); i-- {
+		b := s.recent[i].RequestBody
+		if !s.recent[i].RequestTruncated || len(b) != len(head) {
+			continue
+		}
+		dup := false
+		for _, k := range kept[:n] {
+			if unsafe.StringData(k) == unsafe.StringData(b) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			kept[n] = b
+			n++
+		}
+	}
+	s.mu.Unlock()
+	// another conversation's start differs near its cut first: its last
+	// KiB is compared before the rest
+	end := len(head) - 1<<10
+	for _, b := range kept[:n] {
+		if b[end:] == string(head[end:]) && b[:end] == string(head[:end]) {
+			return b, true
+		}
+	}
+	return "", false
 }
 
 type captureResponseWriter struct {
@@ -192,7 +264,14 @@ func bodyForExport(body string, cut bool) string {
 	if body == "" {
 		return ""
 	}
-	body = string(redact.ScrubJSON([]byte(body)))
+	// ScrubJSON only reads what it is given, and gives it back when it
+	// takes nothing out: the body is read in place and kept as it is
+	// then, not copied to bytes and back to a string (two copies of up
+	// to 256 KiB for each body of each attempt an observer is told).
+	in := unsafe.Slice(unsafe.StringData(body), len(body))
+	if out := redact.ScrubJSON(in); len(out) != len(in) || unsafe.SliceData(out) != unsafe.SliceData(in) {
+		body = string(out)
+	}
 	if cut {
 		body += usage.BodyCut
 	}
