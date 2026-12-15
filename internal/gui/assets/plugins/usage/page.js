@@ -3357,7 +3357,8 @@ function ledShowStatus(to) {
 
 // ---------- model speed ranking ----------
 //
-// Each model's median speed and first-token wait over the period's
+// Each model's median speed, first-token wait and whole request's time
+// (Jiabubu on Discord) over the period's
 // requests (@flying_crp on X: how slow is gpt, really), counted by the
 // ledger with the page (usage.ModelSpeed): failed, canceled and short
 // replies are left out. Sortable by any column; the fastest first.
@@ -3371,6 +3372,7 @@ const LED_SPEED_COLS = [
   { key: "name", label: "Model", dir: 1 },
   { key: "tps", label: "Speed", dir: -1 },
   { key: "ttft_ms", label: "First token", dir: 1 },
+  { key: "ms", label: "Duration", dir: 1 },
   { key: "requests", label: "Requests", dir: -1 },
 ];
 // a provider's row counts its tries, and how many failed or were answered
@@ -3379,6 +3381,7 @@ const LED_PROV_COLS = [
   { key: "name", label: "Model", dir: 1 },
   { key: "tps", label: "Speed", dir: -1 },
   { key: "ttft_ms", label: "First token", dir: 1 },
+  { key: "ms", label: "Duration", dir: 1 },
   { key: "tries", label: "Requests", dir: -1 },
   { key: "fail", label: "Failed", dir: -1 },
   { key: "swapped", label: "Other model", dir: -1 },
@@ -3402,7 +3405,7 @@ function ledSpeedOrder(list) {
   const nm = (x) => (x.name || x.model) + (x.provider_name ? "\u0000" + x.provider_name : "");
   return [...list].sort((a, b) => {
     // a model with nothing measured goes last, whichever way it is sorted
-    if (key === "tps" || key === "ttft_ms") {
+    if (key === "tps" || key === "ttft_ms" || key === "ms") {
       const x = a[key] || 0, y = b[key] || 0;
       if (!x !== !y) return x ? -1 : 1;
       if (x !== y) return dir * (x - y);
@@ -3485,7 +3488,8 @@ function drawLedSpeed(l) {
     }
     tr.append(name,
       el("td", "n" + (x.tps ? "" : " faint"), x.tps ? t("{n} tok/s", { n: ledNum(Math.round(x.tps)) }) : "—"),
-      el("td", "n" + (x.ttft_ms ? "" : " faint"), x.ttft_ms ? ledTook(x.ttft_ms) : "—"));
+      el("td", "n" + (x.ttft_ms ? "" : " faint"), x.ttft_ms ? ledTook(x.ttft_ms) : "—"),
+      el("td", "n" + (x.ms ? "" : " faint"), x.ms ? ledTook(x.ms) : "—"));
     if (!byProv) {
       tr.append(el("td", "n", ledNum(x.requests)));
       body.append(tr);
@@ -4297,10 +4301,14 @@ function ledHScroll() {
 $("#ledWrap").addEventListener("scroll", (e) => ledFollowed(e, () => $("#ledHScroll")), { passive: true });
 $("#ledHScroll").addEventListener("scroll", (e) => ledFollowed(e, () => $("#ledWrap")), { passive: true });
 // a window that changes size redraws the chart at its new width
-// a new width fits the table again, on the next frame, and so do the
-// details' width (--ledw) and the scrollbar: each changes the table's or the
-// wrap's height, which this would be told of in its own call, and WebKit
-// reports that as a ResizeObserver loop (number-units' page error)
+// a new width fits the table again, on the next frame, and so does the
+// scrollbar: each changes the table's or the wrap's height, which this
+// would be told of in its own call, and WebKit reports that as a
+// ResizeObserver loop (number-units' page error). The width it was fit at
+// is data-fit-w, which no style reads: a custom property set on the wrap
+// (--ledw, read by nothing since 98c4b2e81) restyled every row of the table
+// at each step of a window being dragged (Jiabubu on Discord: the page
+// redraws slowly as the window is resized)
 let ledFitW = 0, ledFitFrame = 0;
 new ResizeObserver(() => {
   if (ledFitFrame) return;
@@ -4311,8 +4319,8 @@ new ResizeObserver(() => {
     // again at the width it had fits nothing again (#4064: each fit of a
     // hundred rows restyles them twice and lays them out)
     if (!wrap.clientWidth) return;
-    wrap.style.setProperty("--ledw", wrap.clientWidth + "px");
     if (wrap.clientWidth !== ledFitW) { ledFitW = wrap.clientWidth; ledFit(true); }
+    wrap.dataset.fitW = wrap.clientWidth;
     ledHScroll();
   });
 }).observe($("#ledWrap"));
@@ -4487,11 +4495,20 @@ function ledFit(fresh) {
   const inHead = table.tHead.querySelector("th.in-all");
   const step = (n) => {
     LED_FIT_STEPS.forEach((c, i) => table.classList.toggle(c, i < n));
-    if (inHead) inHead.textContent = t(n ? "In + cache" : "In");
+    const head = t(n ? "In + cache" : "In");
+    if (inHead && inHead.textContent !== head) inHead.textContent = head;
   };
   const w = wrap.clientWidth;
   // out of sight it has no width to fit by: it keeps what it had
   let n = !w || (!fresh && w === ledFitAt) ? ledFitLevel : 0;
+  // each step this table was too wide at, and the width it took there,
+  // which a window's width doesn't change: a new width passes those still
+  // too wide without restyling the hundred rows at each and laying them
+  // out (Jiabubu on Discord: every frame of a window being dragged went
+  // through each step from the first). A table told it grew (ledGrow)
+  // measures them again.
+  const need = !fresh || !table.fitNeed ? (table.fitNeed = []) : table.fitNeed;
+  if (w) while (n < LED_FIT_STEPS.length && need[n] > w + 1) n++;
   step(n);
   // still too wide (#860: a Windows window at 175%, its wider fonts): the
   // price reference line goes too, in the cost's tooltip and the details
@@ -4501,7 +4518,7 @@ function ledFit(fresh) {
   // and two Windows windows a little apart in width showed it on one and
   // not the other (unscientific9 on Discord)
   if (w) {
-    while (n < LED_FIT_STEPS.length && over()) step(++n);
+    while (n < LED_FIT_STEPS.length && over()) { need[n] = wrap.scrollWidth; step(++n); }
     ledFitLevel = n;
     ledFitAt = w;
   }
@@ -4998,7 +5015,6 @@ function renderLedger() {
     table.tBodies[0].append(tr);
   }
   wrap.replaceChildren(table);
-  wrap.style.setProperty("--ledw", wrap.clientWidth + "px");
   ledFit();
   ledHScroll();
   ledGrow.disconnect();
@@ -6232,9 +6248,10 @@ function renderSessTop() {
   box.append(head);
   slide(seg, "sessTop");
   let list = ov.top?.[sessTopBy] || [];
-  // ranked without the cache, shown with it: ranked again by the count the
-  // reader sees, so the numbers still run down (#2591)
-  if (sessTopBy === "tokens" && usageWithCache) list = [...list].sort((a, b) => usageTokens(b) - usageTokens(a));
+  if (sessTopBy === "tokens" && usageWithCache) {
+    // Only older servers need the best-effort reordering of the first eight.
+    list = ov.top?.tokens_with_cache ?? [...list].sort((a, b) => usageTokens(b) - usageTokens(a));
+  }
   const body = el("div", "sess-tops");
   if (!list.length) body.append(el("div", "sess-none", ov.top ? t("Nothing in this range.") : "…"));
   const icons = new Map((sessions?.sessions || []).map((s) => [s.app || s.agent, s.icon]));
@@ -7066,6 +7083,72 @@ function quotaDaysField(b) {
   i.select();
 }
 
+// an account's stretches with no new reading, and why (quota_misses.go),
+// as numbers, read once for each read of the history
+const quotaMissesRead = new WeakMap();
+function quotaMisses(h) {
+  let ms = quotaMissesRead.get(h);
+  if (!ms) quotaMissesRead.set(h, ms = (h.misses || []).map((m) => ({
+    from: Date.parse(m.from), to: Date.parse(m.to), why: m.why || "", held: m.held ? Date.parse(m.held) : null,
+  })));
+  return ms;
+}
+// quotaGaps: the stretches of [x0, x1] the lines leave empty, as {from,
+// to}: between a cycle's last reading and the next cycle's first, far
+// apart, where the line breaks, and, live, since the last reading. Two
+// readings of one cycle are joined by a line, so nothing is left to say.
+const QUOTA_GAP = 10 * 60e3;
+function quotaGaps(lines, x0, x1, now, live) {
+  const holes = [];
+  for (const l of lines) {
+    const pts = l.points;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      if (b.at - a.at >= QUOTA_GAP && quotaCycleBreak(a, b)) holes.push([a.at, b.at]);
+    }
+    const last = pts[pts.length - 1];
+    if (live && last && now - last.at >= QUOTA_GAP) holes.push([last.at, now]);
+  }
+  holes.sort((a, b) => a[0] - b[0]);
+  const out = [];
+  for (const [f, e] of holes) {
+    const from = Math.max(f, x0), to = Math.min(e, x1);
+    if (to - from <= 0) continue;
+    const prev = out[out.length - 1];
+    if (prev && from <= prev.to) prev.to = Math.max(prev.to, to);
+    else out.push({ from, to });
+  }
+  return out;
+}
+// quotaGapWhy: what is known of a gap, a line each: each read that failed
+// over it, in its own words, a reading that stood in for new ones, and,
+// where nothing was noted, that magpie made no reading
+function quotaGapWhy(gap, misses) {
+  const out = [], over = [];
+  for (const m of misses || []) {
+    if (m.to < gap.from || m.from > gap.to) continue;
+    over.push([Math.max(m.from, gap.from), Math.min(m.to, gap.to)]);
+    const s = m.why ? t("Couldn't be read: {why}", { why: m.why })
+      : m.held != null ? t("The reading from {when} stood; it wasn't read again", { when: quotaCycleDate(m.held) }) : "";
+    if (s && !out.includes(s)) out.push(s);
+  }
+  let seen = 0, end = -Infinity;
+  for (const [f, to] of over.sort((a, b) => a[0] - b[0])) {
+    if (to > end) { seen += to - Math.max(f, end); end = to; }
+  }
+  if (gap.to - gap.from - seen >= QUOTA_GAP) out.push(t("magpie made no reading: it wasn't running, the computer slept, or nothing asked for one (Background refresh off)"));
+  return out.length > 4 ? [...out.slice(0, 3), out[out.length - 1]] : out;
+}
+// quotaGapBands: shades a quota curve's stretches with no readings on g,
+// each with what is known of why (h, the account's history), and gives them
+// for the hover to name
+function quotaGapBands(g, lines, x0, x1, W, H, now, live, h) {
+  const gaps = quotaGaps(lines, x0, x1, now, live), misses = h && quotaMisses(h);
+  for (const gp of gaps) gp.why = quotaGapWhy(gp, misses);
+  g.prepend(...gaps.map((gp) => sv("rect", { x: ((gp.from - x0) / (x1 - x0)) * W, width: Math.max(0.5, ((gp.to - gp.from) / (x1 - x0)) * W), y: 0, height: H, class: "qc-gap" })));
+  return gaps;
+}
+
 // curveHover: a curve's readings nearest the pointer, each line's with its
 // figure and when it was read (shangyuan0818 on X), from what box.hover says
 // was drawn last; a mouse's alone, a touch is the click that zooms
@@ -7094,14 +7177,17 @@ function curveHover(box, g, W, H) {
       for (const p of l.points) if (p.at >= h.x0 && p.at <= h.x1 && (!best || Math.abs(p.at - at) < Math.abs(best.at - at))) best = p;
       return best && { l, p: best };
     }).filter(Boolean);
-    if (!near.length) return hide();
-    const first = near.reduce((a, b) => Math.abs(b.p.at - at) < Math.abs(a.p.at - at) ? b : a);
+    // a stretch with no readings says so, and why, over its whole width
+    const gap = h.gaps?.find((gp) => at >= gp.from && at <= gp.to);
+    if (!near.length && !gap) return hide();
+    const first = gap ? { p: { at } } : near.reduce((a, b) => Math.abs(b.p.at - at) < Math.abs(a.p.at - at) ? b : a);
     const x = ((first.p.at - h.x0) / (h.x1 - h.x0)) * W;
     hot.setAttribute("x1", x);
     hot.setAttribute("x2", x);
     if (!hot.isConnected) g.append(hot);
-    tip.replaceChildren(el("b", "", quotaCycleDate(first.p.at)));
-    for (const { l, p } of near) {
+    tip.replaceChildren(el("b", "", gap ? t("No readings, {from} – {to}", { from: quotaCycleDate(gap.from), to: quotaCycleDate(gap.to) }) : quotaCycleDate(first.p.at)));
+    if (gap) for (const w of gap.why || []) tip.append(el("p", "qc-why", w));
+    else for (const { l, p } of near) {
       const row = el("div"), sw = el("i");
       sw.style.background = l.color;
       row.append(sw, el("span", "", l.label), el("em", "", l.text(p)));
